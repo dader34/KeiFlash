@@ -1,12 +1,12 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="RkFlasher.MainWindow"
-        Width="620" Height="460"
+        Width="680" Height="460"
         MinWidth="520" MinHeight="380"
         Title="RKFlasher">
 
-  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="12">
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,8">
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="12">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="0,0,0,8">
       <ComboBox Grid.Column="0" x:Name="PortBox" MinWidth="220"
                 HorizontalAlignment="Stretch" />
       <Button Grid.Column="1" x:Name="RefreshButton" Margin="8,0,0,0"
@@ -15,16 +15,35 @@
               Content="Connect" Click="OnConnect" />
       <Button Grid.Column="3" x:Name="IdentifyButton" Margin="8,0,0,0"
               Content="Identify" Click="OnIdentify" IsEnabled="False" />
+      <Button Grid.Column="4" x:Name="ReadButton" Margin="8,0,0,0"
+              Content="Read" Click="OnRead" IsEnabled="False" />
     </Grid>
 
     <TextBlock Grid.Row="1" x:Name="StatusText" Margin="0,0,0,8"
                Text="not connected" />
 
-    <TextBox Grid.Row="2" x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,8">
+      <Button Grid.Column="0" x:Name="UnlockButton"
+              Content="Unlock (27 41)" Click="OnUnlock" IsEnabled="False" />
+      <ComboBox Grid.Column="1" x:Name="RangeBox" Margin="8,0,0,0" MinWidth="230"
+                SelectedIndex="0">
+        <ComboBoxItem>boot block · 0x0–0x1FFFF</ComboBoxItem>
+        <ComboBoxItem>app + cal · 0x20000–0x1FFFFF</ComboBoxItem>
+        <ComboBoxItem>full ROM · 0x0–0x1FFFFF</ComboBoxItem>
+      </ComboBox>
+      <Button Grid.Column="2" x:Name="DumpButton" Margin="8,0,0,0"
+              Content="Dump ROM…" Click="OnDump" IsEnabled="False" />
+      <ProgressBar Grid.Column="3" x:Name="DumpProgress" Margin="8,0,0,0"
+                   Minimum="0" Maximum="1" VerticalAlignment="Center" />
+      <TextBlock Grid.Column="4" x:Name="DumpProgressText" Margin="8,0,0,0"
+                 MinWidth="96" VerticalAlignment="Center" />
+    </Grid>
+
+    <TextBox Grid.Row="3" x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
              TextWrapping="NoWrap" FontFamily="JetBrains Mono, Menlo, monospace"
              VerticalAlignment="Stretch" />
 
-    <TextBlock Grid.Row="3" Margin="0,8,0,0" Opacity="0.7"
-               Text="identify only — a read; nothing on this screen writes" />
+    <TextBlock Grid.Row="4" Margin="0,8,0,0" Opacity="0.7"
+               Text="reads only — identify, identifiers, 41-level unlock and ROM dump; nothing on this screen writes" />
   </Grid>
 </Window>

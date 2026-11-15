@@ -10,10 +10,11 @@ namespace RkFlasher;
 /// ReadDataByIdentifier for the version string. No session, no unlock --
 /// identify is a pure read and the ECM answers it in the default session.
 ///
-/// The address bytes follow Honda's table: the TL's engine ECM is 0x10; the
-/// probe also asks 0x0E and 0x11, which other Keihin modules answer on some
-/// cars. Every candidate costs one request, and no answer is itself an
-/// answer.
+/// The address bytes follow the RWD headers: the automatic TL's engine ECM
+/// is 0x0E (confirmed on the bench: 37805-RK2-A960 answers at 18DA0EF1);
+/// manual-transmission ECMs use 0x10, and 0x11 is asked for completeness.
+/// Every candidate costs one request, and no answer is itself an answer:
+/// on a car or bench with one ECM, two "no answer" lines are expected.
 /// </summary>
 public static class RkIdentify
 {
@@ -77,7 +78,7 @@ public static class RkIdentify
             "unexpected reply: " + BitConverter.ToString(resp));
     }
 
-    /// <summary>Asks every candidate in turn and reports what each one said.</summary>
+    /// <summary>Asks every candidate in turn. Logs only the ones that answer; silence is not reported.</summary>
     public static List<ProbeResult> Probe(ICanLink link, IEnumerable<byte> candidates,
                                           Action<string> log, int timeoutMs = 1500)
     {
@@ -91,13 +92,12 @@ public static class RkIdentify
                 string version = ReadVersion(uds, timeoutMs);
                 if (version == null)
                 {
-                    results.Add(new ProbeResult(ecu, null, "no answer"));
-                    log?.Invoke(line + ": no answer");
+                    results.Add(new ProbeResult(ecu, null, "no answer"));   // silent: an empty address is normal
                 }
                 else
                 {
                     results.Add(new ProbeResult(ecu, version, null));
-                    log?.Invoke(line + ": version '" + version + "'");
+                    log?.Invoke("identified " + line + ": " + version);
                 }
             }
             catch (RkFlasherException e)

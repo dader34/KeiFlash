@@ -12,7 +12,7 @@ namespace RkFlasher;
 /// A CANable (or any slcan-law firmware) on a serial port.
 ///
 /// The adapter is opened at the firmware's serial rate and then told the
-/// CAN rate: `S8` is 500 kbps, the speed of the TL's F-CAN. Everything is
+/// CAN rate: `S6` is 500 kbps, the speed of the TL's F-CAN. Everything is
 /// ASCII line discipline -- `T` frames carry 29-bit identifiers. Frames
 /// other than extended data frames are dropped on the floor; the slcan
 /// dialects differ in what they emit for those and none of it is ours.
@@ -22,8 +22,8 @@ public sealed class SlcanLink : ICanLink
     /// <summary>slcan serial default; the CAN rate is a separate S-command.</summary>
     public const int DefaultSerialBaud = 115200;
 
-    /// <summary>The S-command index for 500 kbps.</summary>
-    public const string Can500k = "S8";
+    /// <summary>The S-command for 500 kbps (S0=10k S1=20k S2=50k S3=100k S4=125k S5=250k S6=500k S7=800k S8=1M).</summary>
+    public const string Can500k = "S6";
 
     private SerialPort _port;
     private Thread _reader;
@@ -166,16 +166,19 @@ public sealed class SlcanLink : ICanLink
     }
 
     /// <summary>
-    /// Candidate serial ports, most-likely-first. On macOS the CANable
-    /// shows up as a usbmodem (CDC) or usbserial (FTDI) device; /dev/cu.*
-    /// is the non-blocking name to open.
+    /// Candidate serial ports, most-likely-first. On macOS the CANable (slcan
+    /// firmware) shows up as a usbmodem (CDC) or usbserial (FTDI) device;
+    /// /dev/cu.* is the non-blocking name to open. SerialPort.GetPortNames is
+    /// incomplete on macOS, so /dev is scanned directly there.
     /// </summary>
     public static IReadOnlyList<string> ListPorts()
     {
         try
         {
-            return SerialPort.GetPortNames()
-                .Where(p => p.Contains("usb"))
+            IEnumerable<string> names = OperatingSystem.IsMacOS() && Directory.Exists("/dev")
+                ? Directory.GetFiles("/dev", "cu.usb*")
+                : SerialPort.GetPortNames().Where(p => p.Contains("usb", StringComparison.OrdinalIgnoreCase) || p.StartsWith("COM"));
+            return names
                 .OrderBy(p => p.Contains("modem") ? 0 : 1)
                 .ThenBy(p => p, StringComparer.Ordinal)
                 .ToArray();

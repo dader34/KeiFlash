@@ -21,7 +21,7 @@ public class IdentifyTests
         var hit = results.Single(r => r.Ecu == 0x10);
         Assert.Null(hit.Error);
         Assert.Equal("37820-RK2-A960", hit.Version);
-        Assert.Contains("18DA10F1: version '37820-RK2-A960'", lines);
+        Assert.Equal(new[] { "identified 18DA10F1: 37820-RK2-A960" }, lines);   // silent addresses log nothing
 
         Assert.All(results.Where(r => r.Ecu != 0x10),
                    r => Assert.Equal("no answer", r.Error));

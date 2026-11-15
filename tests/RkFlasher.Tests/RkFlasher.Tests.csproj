@@ -26,6 +26,10 @@
     <Compile Include="..\..\src\RkFlasher\RkIdentify.cs" Link="RkIdentify.cs" />
     <Compile Include="..\..\src\RkFlasher\Emulation.cs" Link="Emulation.cs" />
     <Compile Include="..\..\src\RkFlasher\SlcanLink.cs" Link="SlcanLink.cs" />
+    <Compile Include="..\..\src\RkFlasher\GsUsbLink.cs" Link="GsUsbLink.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkDataRead.cs" Link="RkDataRead.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkSecurity.cs" Link="RkSecurity.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkRead.cs" Link="RkRead.cs" />
   </ItemGroup>
 
 </Project>
