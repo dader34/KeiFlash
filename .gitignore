@@ -3,3 +3,6 @@ obj/
 .vs/
 *.user
 dist/
+
+# notes and docs stay local
+*.md
