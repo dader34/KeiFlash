@@ -35,6 +35,41 @@ public class GsUsbTests
     }
 
     [Fact]
+    public void IsEcho_OnlyFramesCarryingOurEchoId()
+    {
+        Assert.True(GsUsbLink.IsEcho(GsUsbLink.Encode(3, 0x18DA0EF1, new byte[] { 1 })));
+        Assert.False(GsUsbLink.IsEcho(GsUsbLink.Encode(GsUsbLink.RxEchoId, 0x18DAF10E, new byte[] { 1 })));
+        Assert.False(GsUsbLink.IsEcho(new byte[10]));
+    }
+
+    [Fact]
+    public void TxWindow_BlocksWhenFull_UntilAnEchoFreesASlot()
+    {
+        var w = new GsUsbLink.TxWindow(GsUsbLink.MaxInFlight);
+        for (int i = 0; i < GsUsbLink.MaxInFlight; i++)
+            Assert.True(w.Acquire(0));
+        Assert.False(w.Acquire(50));                    // full: the 293-frame burst stops here
+
+        var echo = new System.Threading.Thread(() => { System.Threading.Thread.Sleep(50); w.Release(); });
+        echo.Start();
+        Assert.True(w.Acquire(2000));                   // ...and resumes on the adapter's echo
+        echo.Join();
+        Assert.Equal(GsUsbLink.MaxInFlight, w.InFlight);
+    }
+
+    [Fact]
+    public void TxWindow_StrayEchoesDoNotWidenIt()
+    {
+        var w = new GsUsbLink.TxWindow(2);
+        w.Release(); w.Release(); w.Release();
+        Assert.True(w.Acquire(0));
+        Assert.True(w.Acquire(0));
+        Assert.False(w.Acquire(0));
+        w.Reset();
+        Assert.Equal(0, w.InFlight);
+    }
+
+    [Fact]
     public void BitTiming_500k_On48MHzCandleLight_Is875PercentSamplePoint()
     {
         // STM32F042 candleLight limits (as reported by its BT_CONST request).

@@ -78,7 +78,12 @@ public static class RkIdentify
             "unexpected reply: " + BitConverter.ToString(resp));
     }
 
-    /// <summary>Asks every candidate in turn. Logs only the ones that answer; silence is not reported.</summary>
+    /// <summary>
+    /// Asks each candidate in turn (0x0E first, the automatic TL's engine ECM).
+    /// Stops at the first address that answers, so a healthy bus identifies in
+    /// milliseconds instead of waiting out the dead addresses' timeouts. Logs
+    /// only the one that answers; silence is not reported.
+    /// </summary>
     public static List<ProbeResult> Probe(ICanLink link, IEnumerable<byte> candidates,
                                           Action<string> log, int timeoutMs = 1500)
     {
@@ -98,14 +103,64 @@ public static class RkIdentify
                 {
                     results.Add(new ProbeResult(ecu, version, null));
                     log?.Invoke("identified " + line + ": " + version);
+                    return results;                 // found it: skip the remaining addresses
                 }
             }
             catch (RkFlasherException e)
             {
                 results.Add(new ProbeResult(ecu, null, e.Message));
                 log?.Invoke(line + ": answers, but " + e.Message);
+                return results;                     // answered (even an error) = this is the ECM
             }
         }
         return results;
+    }
+
+    /// <summary>
+    /// Recovery mode: the boot block is answering, not a program. Seen on
+    /// the bench: the boot block reports its own version on F181 but does
+    /// not know the program's identifiers (F110 is refused), and it has no
+    /// 27 41 level at all (NRC 12, sub-function not supported; NRC 7F
+    /// outside the extended session).
+    ///
+    /// The seed request is only sent when the identifiers already point
+    /// that way, so a running program is never asked for a seed here. A
+    /// seed that is asked for and not answered changes nothing in the ECM.
+    /// </summary>
+    public static bool InRecovery(ICanLink link, byte ecu, IReadOnlyList<RkDataRead.Item> items,
+        int timeoutMs = 1500)
+    {
+        RkDataRead.Item hw = null;
+        foreach (RkDataRead.Item item in items)
+            if (item.Did == 0xF110)
+                hw = item;
+        if (hw is null || hw.Value is not null || hw.Note == "no answer")
+            return false;                                   // a program answered, or nothing did
+        var uds = new IsoTp(link, TxId(ecu), RxId(ecu));
+        // The boot block answers 27 41 with NRC 12 only inside the extended
+        // session; outside it says NRC 7F (seen on the emulated boot block,
+        // and the reason a real ECM in recovery mode was once missed here).
+        // So the session is asked for first, and either refusal counts.
+        uds.Send(new byte[] { 0x10, 0x03 });
+        uds.Receive(timeoutMs);
+        uds.Send(new byte[] { 0x27, 0x41 });
+        long deadline = Environment.TickCount64 + timeoutMs;
+        while (true)
+        {
+            long left = deadline - Environment.TickCount64;
+            if (left <= 0)
+                return false;
+            byte[] resp = uds.Receive((int)left);
+            if (resp is null)
+                return false;
+            if (resp.Length >= 3 && resp[0] == 0x7F && resp[1] == 0x27)
+            {
+                if (resp[2] == 0x78)
+                    continue;
+                return resp[2] == 0x12 || resp[2] == 0x7F || resp[2] == 0x11;
+            }
+            if (resp.Length >= 2 && resp[0] == 0x67)
+                return false;                               // a program: it offers a seed
+        }
     }
 }

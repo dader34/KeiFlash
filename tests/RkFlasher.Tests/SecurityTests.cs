@@ -93,4 +93,16 @@ public class SecurityTests
         Assert.Contains("NRC 33", ex.Message);
         Assert.Contains("security access denied", ex.Message);
     }
+
+    [Fact]
+    public void Unlock41_WhenAlreadyUnlocked_ReturnsZeroSeedWithoutError()
+    {
+        using var bench = new Bench(seed41: 0x175FB9A2);
+        bench.Unlock();                                   // first unlock succeeds
+        Assert.True(bench.Emu.Unlocked);
+        // a second unlock on the already-granted ECM must not throw (zero seed)
+        uint seed = RkSecurity.Unlock41(bench.Uds);
+        Assert.Equal(0u, seed);
+        Assert.True(bench.Emu.Unlocked);                  // still unlocked, read-by-address open
+    }
 }

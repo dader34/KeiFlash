@@ -24,12 +24,62 @@ public sealed class IsoTp
         _link = link; _tx = txId; _rx = rxId; _pad = pad;
     }
 
+    /// <summary>
+    /// When set, every payload sent ("> ...") and every payload received
+    /// ("< ...") is reported here -- the flash log's wire record. Long
+    /// payloads are cut to their first bytes plus the length, so a 2 MB
+    /// transfer does not turn into a 6 MB log.
+    /// </summary>
+    public Action<string> Trace { get; set; }
+
+    /// <summary>A payload as the trace shows it.</summary>
+    public static string Describe(byte[] payload)
+    {
+        const int Shown = 12;
+        if (payload.Length <= Shown)
+            return BitConverter.ToString(payload);
+        return BitConverter.ToString(payload, 0, Shown) + " ... (" + payload.Length + " bytes)";
+    }
+
+    // The last frames in each direction, kept so that a broken sequence can
+    // be shown frame by frame in the log (the payload trace alone cannot say
+    // which frames went missing).
+    private const int RecentMax = 24;
+    private readonly (long Ticks, bool Out, byte[] Data)[] _recent = new (long, bool, byte[])[RecentMax];
+    private int _recentAt;
+    private long _recentCount;
+
+    private void Remember(bool outgoing, byte[] data)
+    {
+        _recent[_recentAt] = (System.Diagnostics.Stopwatch.GetTimestamp(), outgoing, data);
+        _recentAt = (_recentAt + 1) % RecentMax;
+        _recentCount++;
+    }
+
+    /// <summary>Writes the last frames to the trace, oldest first, with the gap before each.</summary>
+    private void TraceRecent(string why)
+    {
+        if (Trace is null)
+            return;
+        Trace("! " + why + " -- the last frames (gap in ms before each):");
+        int n = (int)Math.Min(_recentCount, RecentMax);
+        long prev = 0;
+        for (int i = 0; i < n; i++)
+        {
+            var r = _recent[(_recentAt - n + i + 2 * RecentMax) % RecentMax];
+            double gap = prev == 0 ? 0 : (r.Ticks - prev) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            prev = r.Ticks;
+            Trace(string.Format("!   {0} {1,7:F2}  {2}", r.Out ? ">" : "<", gap, BitConverter.ToString(r.Data)));
+        }
+    }
+
     private void Put(ReadOnlySpan<byte> data)
     {
         byte[] frame = new byte[8];
         data.CopyTo(frame);
         for (int i = data.Length; i < 8; i++)
             frame[i] = _pad;
+        Remember(true, frame);
         _link.Send(_tx, frame);
     }
 
@@ -42,13 +92,17 @@ public sealed class IsoTp
                 return null;
             CanFrame? f = _link.Receive((int)Math.Min(left, int.MaxValue));
             if (f is not null && f.Value.Id == _rx && f.Value.Data.Length >= 1)
+            {
+                Remember(false, f.Value.Data);
                 return f;
+            }
         }
     }
 
     /// <summary>Sends one payload, waiting for flow control when segmented.</summary>
     public void Send(byte[] payload, int timeoutMs = 2000)
     {
+        Trace?.Invoke("> " + Describe(payload));
         int n = payload.Length;
         if (n <= 7)
         {
@@ -120,6 +174,23 @@ public sealed class IsoTp
 
     /// <summary>Collects one payload; null on timeout. Throws on a broken sequence.</summary>
     public byte[] Receive(int timeoutMs)
+    {
+        byte[] payload;
+        try
+        {
+            payload = ReceiveCore(timeoutMs);
+        }
+        catch (RkFlasherException e)
+        {
+            TraceRecent(e.Message);
+            throw;
+        }
+        if (payload is not null)
+            Trace?.Invoke("< " + Describe(payload));
+        return payload;
+    }
+
+    private byte[] ReceiveCore(int timeoutMs)
     {
         long deadline = Environment.TickCount64 + timeoutMs;
         while (true)

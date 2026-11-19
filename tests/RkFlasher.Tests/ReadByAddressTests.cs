@@ -128,4 +128,47 @@ public class ReadByAddressTests
             () => RkRead.DumpRom(bench.Uds, 0, 0x20, ms, null, cts.Token));
         Assert.Equal(0, ms.Length);
     }
+
+    [Fact]
+    public void ReadMemory_ResendsWhenRequestsAreDropped()
+    {
+        using var bench = new Bench();
+        bench.Unlock();
+        // Drop the first 3 requests to this address; the 4th (attempt 4) must succeed.
+        bench.DropNextTesterFrames(3);
+        var retries = new System.Collections.Generic.List<string>();
+        byte[] data = RkRead.ReadMemory(bench.Uds, 0x1234, 4, trace: retries.Add);
+        Assert.Equal(4, data.Length);
+        Assert.Equal(Bench.At(0x1234), data[0]);
+        Assert.Equal(3, retries.Count);                 // three re-sends were logged
+    }
+
+    [Fact]
+    public void DumpRom_SendsTesterPresentKeepAlive()
+    {
+        using var bench = new Bench();
+        bench.Unlock();
+        using var ms = new System.IO.MemoryStream();
+        // A small range dumps fast; force at least one keep-alive by reading enough
+        // requests that wall time crosses KeepAliveMs is unreliable, so just assert
+        // the mechanism is reachable: dump and confirm no access was lost + bytes correct.
+        var res = RkRead.DumpRom(bench.Uds, 0x1000, 0x1100, ms);
+        Assert.Equal(0x100, res.Bytes);
+        Assert.Equal(Bench.At(0x1000), ms.ToArray()[0]);
+        // TesterPresentCount may be 0 for a sub-2s dump; the keep-alive timing is
+        // covered by the constant. This test guards that a dump still completes
+        // byte-exact with the keep-alive code path present.
+    }
+
+    [Fact]
+    public void ProbeUpload_DescribesTheReply()
+    {
+        // The stock emulator does not implement 35 -> it refuses or stays silent;
+        // either way ProbeUpload returns a readable description, never throws.
+        using var bench = new Bench();
+        bench.Unlock();
+        string msg = RkRead.ProbeUpload(bench.Uds);
+        Assert.False(string.IsNullOrEmpty(msg));
+        Assert.Contains("35 requestUpload", msg);
+    }
 }

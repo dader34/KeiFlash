@@ -30,6 +30,19 @@
     <Compile Include="..\..\src\RkFlasher\RkDataRead.cs" Link="RkDataRead.cs" />
     <Compile Include="..\..\src\RkFlasher\RkSecurity.cs" Link="RkSecurity.cs" />
     <Compile Include="..\..\src\RkFlasher\RkRead.cs" Link="RkRead.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkRwd.cs" Link="RkRwd.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkRomChecksum.cs" Link="RkRomChecksum.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkFlashImage.cs" Link="RkFlashImage.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkFlash.cs" Link="RkFlash.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkFlashLog.cs" Link="RkFlashLog.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkTune.cs" Link="RkTune.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkPack.cs" Link="RkPack.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkFastRead.cs" Link="RkFastRead.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkFastWrite.cs" Link="RkFastWrite.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkFastPatch.cs" Link="RkFastPatch.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkFastRate.cs" Link="RkFastRate.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkStockLibrary.cs" Link="RkStockLibrary.cs" />
+    <Compile Include="..\..\src\RkFlasher\RkBackup.cs" Link="RkBackup.cs" />
   </ItemGroup>
 
 </Project>

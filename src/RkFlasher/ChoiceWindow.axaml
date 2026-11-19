@@ -1,0 +1,12 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RkFlasher.ChoiceWindow"
+        Width="560" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Icon="avares://RkFlasher/Assets/rkflasher.png">
+  <StackPanel Margin="18" Spacing="10">
+    <TextBlock x:Name="HeadText" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" />
+    <TextBlock x:Name="BodyText" TextWrapping="Wrap" />
+    <StackPanel x:Name="Buttons" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0" />
+  </StackPanel>
+</Window>

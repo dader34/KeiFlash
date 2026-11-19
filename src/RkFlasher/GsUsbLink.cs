@@ -18,9 +18,16 @@ namespace RkFlasher;
 /// echoes back after sending carry our echo id; frames from the bus carry
 /// 0xFFFFFFFF.
 ///
-/// Needs libusb (brew install libusb).
+/// Sending is paced by those echoes, as the Linux driver does it: at most
+/// MaxInFlight frames are handed to the adapter before it has confirmed one
+/// of them as sent. Without that a segmented request (a 2 kB transfer-data
+/// block is 293 frames) is written to USB far faster than a 500 kbit/s bus
+/// carries it, the adapter's small queue overflows, and frames are dropped
+/// silently -- the ECM never sees a complete message and never answers.
+///
+/// Needs libusb, which ships next to the app (native/osx-arm64).
 /// </summary>
-public sealed class GsUsbLink : ICanLink
+public sealed class GsUsbLink : ICanLink, IBitrateLink, ILinkHealth
 {
     /// <summary>VID:PID pairs that run gs_usb firmware.</summary>
     public static readonly (ushort Vid, ushort Pid)[] KnownDevices =
@@ -39,6 +46,12 @@ public sealed class GsUsbLink : ICanLink
     internal const int FrameSize = 20;                 // echo_id, can_id, dlc, channel, flags, reserved, data[8]
     internal const uint RxEchoId = 0xFFFFFFFF;
 
+    /// <summary>Frames the adapter may hold unsent at once (the Linux driver's GS_MAX_TX_URBS).</summary>
+    internal const int MaxInFlight = 10;
+
+    /// <summary>How long a frame may wait for the adapter to confirm earlier ones.</summary>
+    const int TxConfirmMs = 1000;
+
     IntPtr _ctx, _handle;
     Thread _reader;
     volatile bool _closing;
@@ -47,6 +60,35 @@ public sealed class GsUsbLink : ICanLink
     readonly object _rxLock = new();
     readonly Action<string> _trace;
     uint _echo;
+    readonly TxWindow _tx = new(MaxInFlight);
+    long _busErrors, _overflows;
+
+    public long BusErrors => Interlocked.Read(ref _busErrors);
+    public long AdapterOverflows => Interlocked.Read(ref _overflows);
+    public Action<string> HealthTrace { get; set; }
+
+    /// <summary>
+    /// Counts and reports what a host frame says went wrong: the overflow
+    /// flag (the adapter dropped received frames before this one) and error
+    /// frames (the bus itself: bit, stuff, form, ACK errors; error-passive,
+    /// bus-off).
+    /// </summary>
+    void NoteHealth(ReadOnlySpan<byte> f)
+    {
+        if (f.Length < FrameSize) return;
+        if ((f[10] & 1) != 0)
+        {
+            Interlocked.Increment(ref _overflows);
+            HealthTrace?.Invoke("gs_usb ! adapter receive queue overflowed: frames were dropped before this one");
+        }
+        uint canId = BitConverter.ToUInt32(f[4..8]);
+        if (BitConverter.ToUInt32(f[..4]) == RxEchoId && (canId & ErrFlag) != 0)
+        {
+            Interlocked.Increment(ref _busErrors);
+            HealthTrace?.Invoke(string.Format("gs_usb ! bus error frame: class {0:X3}, data {1}",
+                canId & 0x7FF, BitConverter.ToString(f.Slice(12, 8).ToArray())));
+        }
+    }
 
     public string Description { get; private set; } = "gs_usb";
     public bool IsOpen => _handle != IntPtr.Zero;
@@ -88,15 +130,44 @@ public sealed class GsUsbLink : ICanLink
         var bt = new byte[40];
         ControlIn(ReqBtConst, 0, bt);
         var c = BtConst.Parse(bt);
+        _btConst = c;
+        Bitrate = bitrate;
         var t = BitTiming.For(bitrate, c);
         _trace?.Invoke($"gs_usb > clock {c.FclkCan} Hz, {bitrate} bit/s: brp {t.Brp}, tseg1 {t.PropSeg + t.PhaseSeg1}, tseg2 {t.PhaseSeg2}, sjw {t.Sjw}");
 
         Control(ReqMode, 0, Mode(ModeReset));
         Control(ReqBitTiming, 0, t.ToBytes());
         Control(ReqMode, 0, Mode(ModeStart));
+        _tx.Reset();                                    // the reset dropped anything still queued
 
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "gs_usb-rx" };
         _reader.Start();
+    }
+
+    BtConst _btConst;
+
+    /// <summary>The bit rate the adapter is running at.</summary>
+    public int Bitrate { get; private set; } = 500_000;
+
+    /// <summary>
+    /// Retimes the open adapter. Frames already handed over are given a
+    /// moment to reach the bus first (their echoes come back); then the
+    /// channel is reset, retimed and started again.
+    /// </summary>
+    public void SetBitrate(int bitrate)
+    {
+        if (!IsOpen) throw new RkFlasherException("gs_usb link is not open");
+        if (bitrate == Bitrate) return;
+        var t = BitTiming.For(bitrate, _btConst);
+        long deadline = Environment.TickCount64 + 300;
+        while (_tx.InFlight > 0 && Environment.TickCount64 < deadline)
+            Thread.Sleep(1);
+        Control(ReqMode, 0, Mode(ModeReset));
+        Control(ReqBitTiming, 0, t.ToBytes());
+        Control(ReqMode, 0, Mode(ModeStart));
+        _tx.Reset();
+        Bitrate = bitrate;
+        _trace?.Invoke($"gs_usb > {bitrate} bit/s: brp {t.Brp}, tseg1 {t.PropSeg + t.PhaseSeg1}, tseg2 {t.PhaseSeg2}, sjw {t.Sjw}");
     }
 
     static byte[] Mode(uint mode)
@@ -122,9 +193,16 @@ public sealed class GsUsbLink : ICanLink
     {
         if (!IsOpen) throw new RkFlasherException("gs_usb link is not open");
         if (data.Length > 8) throw new RkFlasherException("CAN frame longer than 8 bytes");
+        if (!_tx.Acquire(TxConfirmMs))
+            throw new RkFlasherException(
+                "gs_usb: the adapter has not confirmed the last frames as sent -- nothing on the bus is acknowledging them (ECM powered? wiring, termination?)");
         var f = Encode(_echo++ & 0x3F, id, data);
         int rc = Native.libusb_bulk_transfer(_handle, EpOut, f, f.Length, out int sent, 1000);
-        if (rc != 0 || sent != f.Length) throw new RkFlasherException($"gs_usb send failed (libusb {rc})");
+        if (rc != 0 || sent != f.Length)
+        {
+            _tx.Release();
+            throw new RkFlasherException($"gs_usb send failed (libusb {rc})");
+        }
     }
 
     public CanFrame? Receive(int timeoutMs)
@@ -150,6 +228,12 @@ public sealed class GsUsbLink : ICanLink
             int rc = Native.libusb_bulk_transfer(_handle, EpIn, buf, buf.Length, out int n, 100);
             if (rc == Native.LIBUSB_ERROR_TIMEOUT) continue;
             if (rc != 0) { if (!_closing) _trace?.Invoke($"gs_usb < read stopped (libusb {rc})"); break; }
+            NoteHealth(buf.AsSpan(0, n));
+            if (IsEcho(buf.AsSpan(0, n)))
+            {
+                _tx.Release();                          // one of ours is on the bus
+                continue;
+            }
             if (Decode(buf.AsSpan(0, n)) is { } f)
             {
                 lock (_rxLock) _rx.Enqueue(f);
@@ -169,6 +253,56 @@ public sealed class GsUsbLink : ICanLink
         return f;
     }
 
+    /// <summary>The adapter confirming that one of our frames went out on the bus.</summary>
+    internal static bool IsEcho(ReadOnlySpan<byte> f) =>
+        f.Length >= FrameSize && BitConverter.ToUInt32(f[..4]) != RxEchoId;
+
+    /// <summary>
+    /// Counts frames handed to the adapter and not yet confirmed. Acquire
+    /// blocks while the window is full; Release (one per echo) never lets
+    /// the count go below zero, so a stray echo cannot widen the window.
+    /// </summary>
+    internal sealed class TxWindow
+    {
+        readonly int _size;
+        readonly object _lock = new();
+        int _inFlight;
+
+        public TxWindow(int size) { _size = size; }
+
+        public int InFlight { get { lock (_lock) return _inFlight; } }
+
+        public bool Acquire(int timeoutMs)
+        {
+            long deadline = Environment.TickCount64 + timeoutMs;
+            lock (_lock)
+            {
+                while (_inFlight >= _size)
+                {
+                    long left = deadline - Environment.TickCount64;
+                    if (left <= 0 || !Monitor.Wait(_lock, (int)left))
+                        if (_inFlight >= _size) return false;
+                }
+                _inFlight++;
+                return true;
+            }
+        }
+
+        public void Release()
+        {
+            lock (_lock)
+            {
+                if (_inFlight > 0) _inFlight--;
+                Monitor.Pulse(_lock);
+            }
+        }
+
+        public void Reset()
+        {
+            lock (_lock) { _inFlight = 0; Monitor.PulseAll(_lock); }
+        }
+    }
+
     /// <summary>Bus frames only (not our own echoes), extended data frames only.</summary>
     internal static CanFrame? Decode(ReadOnlySpan<byte> f)
     {
@@ -179,6 +313,22 @@ public sealed class GsUsbLink : ICanLink
         if ((canId & EffFlag) == 0 || (canId & (RtrFlag | ErrFlag)) != 0) return null;
         int dlc = Math.Min((int)f[8], 8);
         return new CanFrame(canId & 0x1FFFFFFF, f.Slice(12, dlc).ToArray());
+    }
+
+    /// <summary>Whether libusb can be loaded at all (first-run setup reports it).</summary>
+    public static bool LibraryAvailable()
+    {
+        try
+        {
+            if (Native.libusb_init(out IntPtr ctx) != 0)
+                return false;
+            Native.libusb_exit(ctx);
+            return true;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>gs_usb devices present right now, without opening them.</summary>
@@ -291,7 +441,9 @@ public sealed class GsUsbLink : ICanLink
             NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, (name, asm, path) =>
             {
                 if (name != Lib) return IntPtr.Zero;
-                foreach (var p in new[] { "/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib",
+                // the copy shipped next to the app first, then a system one
+                foreach (var p in new[] { System.IO.Path.Combine(AppContext.BaseDirectory, "libusb-1.0.dylib"),
+                                          "/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib",
                                           "libusb-1.0.so.0", "libusb-1.0.dll" })
                     if (NativeLibrary.TryLoad(p, out var h)) return h;
                 return IntPtr.Zero;

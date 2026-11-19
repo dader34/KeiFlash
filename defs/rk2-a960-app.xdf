@@ -1,0 +1,153 @@
+<!-- Written by tl-ecu tools/emit_xdf.py -->
+<XDFFORMAT version="1.60">
+  <XDFHEADER>
+    <flags>0x1</flags>
+    <deftitle>RK2 A960 - app bin (0x20000-0x1FFFFF)</deftitle>
+    <description>2012 Acura TL SH-AWD ECM, 37805-RK2-A960. Addresses in descriptions are ROM addresses. TunerPro does not fix the ROM checksums: RKFlasher corrects them when it loads the bin.</description>
+    <BASEOFFSET offset="131072" subtract="1" />
+    <DEFAULTS datasizeinbits="16" sigdigits="2" outputtype="1" signed="1" lsbfirst="0" float="0" />
+    <REGION type="0xFFFFFFFF" startaddress="0x0" size="0x1E0000" regionflags="0x0" name="Binary File" desc="The bin this definition is for" />
+    <CATEGORY index="0x0" name="Ignition" />
+    <CATEGORY index="0x1" name="Limiters" />
+  </XDFHEADER>
+  <XDFTABLE uniqueid="0x1000" flags="0x0">
+    <title>Ignition advance A (low rpm range)</title>
+    <description>Base ignition advance, degrees BTDC. Used while RAM flag 0x4000AAD2 is 0 (read as the low cam; inferred). Looked up at 0x137058 with rpm and manifold pressure; emulator-confirmed. Later stages add trims, a slew limit and per-cylinder offsets. Load axis: Manifold pressure. Units inferred: the value comes from a linear sensor conversion (0x1662B8) that gives about 787 at 3.0 V and 238 at 1.0 V, which fits mmHg absolute. Data 0x1C7200, rpm axis 0x1CC3AC, load axis 0x1CCA8C.</description>
+    <CATEGORYMEM index="0" category="1" />
+    <XDFAXIS id="x" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1CC3AC" mmedelementsizebits="16" mmedcolcount="20" mmedmajorstridebits="0" mmedminorstridebits="0" />
+      <units>rpm</units>
+      <indexcount>20</indexcount>
+      <decimalpl>0</decimalpl>
+      <embedinfo type="1" />
+      <datatype>0</datatype>
+      <unittype>0</unittype>
+      <DALINK index="0" />
+      <MATH equation="X">
+        <VAR id="X" />
+      </MATH>
+    </XDFAXIS>
+    <XDFAXIS id="y" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1CCA8C" mmedelementsizebits="16" mmedcolcount="10" mmedmajorstridebits="0" mmedminorstridebits="0" />
+      <units>mmHg</units>
+      <indexcount>10</indexcount>
+      <decimalpl>0</decimalpl>
+      <embedinfo type="1" />
+      <datatype>0</datatype>
+      <unittype>0</unittype>
+      <DALINK index="0" />
+      <MATH equation="X/10">
+        <VAR id="X" />
+      </MATH>
+    </XDFAXIS>
+    <XDFAXIS id="z">
+      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1C7200" mmedelementsizebits="16" mmedrowcount="10" mmedcolcount="20" mmedmajorstridebits="0" mmedminorstridebits="0" />
+      <units>deg BTDC</units>
+      <decimalpl>1</decimalpl>
+      <min>-20.000000</min>
+      <max>60.000000</max>
+      <outputtype>1</outputtype>
+      <MATH equation="X/10">
+        <VAR id="X" />
+      </MATH>
+    </XDFAXIS>
+  </XDFTABLE>
+  <XDFTABLE uniqueid="0x1001" flags="0x0">
+    <title>Ignition advance B (high rpm range)</title>
+    <description>Base ignition advance, degrees BTDC. Used while RAM flag 0x4000AAD2 is not 0 (read as the high cam; inferred). Looked up at 0x137044; emulator-confirmed. Load axis: Manifold pressure. Units inferred: the value comes from a linear sensor conversion (0x1662B8) that gives about 787 at 3.0 V and 238 at 1.0 V, which fits mmHg absolute. Data 0x1C7070, rpm axis 0x1CC2D0, load axis 0x1CCA8C.</description>
+    <CATEGORYMEM index="0" category="1" />
+    <XDFAXIS id="x" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1CC2D0" mmedelementsizebits="16" mmedcolcount="20" mmedmajorstridebits="0" mmedminorstridebits="0" />
+      <units>rpm</units>
+      <indexcount>20</indexcount>
+      <decimalpl>0</decimalpl>
+      <embedinfo type="1" />
+      <datatype>0</datatype>
+      <unittype>0</unittype>
+      <DALINK index="0" />
+      <MATH equation="X">
+        <VAR id="X" />
+      </MATH>
+    </XDFAXIS>
+    <XDFAXIS id="y" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1CCA8C" mmedelementsizebits="16" mmedcolcount="10" mmedmajorstridebits="0" mmedminorstridebits="0" />
+      <units>mmHg</units>
+      <indexcount>10</indexcount>
+      <decimalpl>0</decimalpl>
+      <embedinfo type="1" />
+      <datatype>0</datatype>
+      <unittype>0</unittype>
+      <DALINK index="0" />
+      <MATH equation="X/10">
+        <VAR id="X" />
+      </MATH>
+    </XDFAXIS>
+    <XDFAXIS id="z">
+      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1C7070" mmedelementsizebits="16" mmedrowcount="10" mmedcolcount="20" mmedmajorstridebits="0" mmedminorstridebits="0" />
+      <units>deg BTDC</units>
+      <decimalpl>1</decimalpl>
+      <min>-20.000000</min>
+      <max>60.000000</max>
+      <outputtype>1</outputtype>
+      <MATH equation="X/10">
+        <VAR id="X" />
+      </MATH>
+    </XDFAXIS>
+  </XDFTABLE>
+  <XDFCONSTANT uniqueid="0x2000" flags="0x0">
+    <title>Rev limit - cut above</title>
+    <description>Sets the limit flag when the filtered value reaches this (0x10F4DC, twin 0x1104D0). 6500 in A960, 6750 in X950. Confidence: likely - the compared value is not yet proven to be engine rpm. ROM 0x1C56FA.</description>
+    <CATEGORYMEM index="0" category="2" />
+    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1C56FA" mmedelementsizebits="16" mmedmajorstridebits="0" mmedminorstridebits="0" />
+    <units>rpm</units>
+    <decimalpl>0</decimalpl>
+    <datatype>0</datatype>
+    <unittype>0</unittype>
+    <DALINK index="0" />
+    <MATH equation="X">
+      <VAR id="X" />
+    </MATH>
+  </XDFCONSTANT>
+  <XDFCONSTANT uniqueid="0x2001" flags="0x0">
+    <title>Rev limit - resume below</title>
+    <description>Clears the limit flag when the value falls below this (0x10F4BC, twin 0x1104B0). 6000 in A960. Keep it below the cut value. Confidence: likely. ROM 0x1C56FC.</description>
+    <CATEGORYMEM index="0" category="2" />
+    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1C56FC" mmedelementsizebits="16" mmedmajorstridebits="0" mmedminorstridebits="0" />
+    <units>rpm</units>
+    <decimalpl>0</decimalpl>
+    <datatype>0</datatype>
+    <unittype>0</unittype>
+    <DALINK index="0" />
+    <MATH equation="X">
+      <VAR id="X" />
+    </MATH>
+  </XDFCONSTANT>
+  <XDFCONSTANT uniqueid="0x2002" flags="0x0">
+    <title>Speed limit - on</title>
+    <description>Speed at which the limiter flag sets (0x108950). 163.8 in A960, 212.0 in X950. Confidence: likely. ROM 0x1C5E16.</description>
+    <CATEGORYMEM index="0" category="2" />
+    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1C5E16" mmedelementsizebits="16" mmedmajorstridebits="0" mmedminorstridebits="0" />
+    <units>km/h</units>
+    <decimalpl>1</decimalpl>
+    <datatype>0</datatype>
+    <unittype>0</unittype>
+    <DALINK index="0" />
+    <MATH equation="X/10">
+      <VAR id="X" />
+    </MATH>
+  </XDFCONSTANT>
+  <XDFCONSTANT uniqueid="0x2003" flags="0x0">
+    <title>Speed limit - off</title>
+    <description>Speed below which the limiter flag clears (0x108974). Same value as "on" in both A960 and X950; change both together. Confidence: likely. ROM 0x1C5E18.</description>
+    <CATEGORYMEM index="0" category="2" />
+    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1C5E18" mmedelementsizebits="16" mmedmajorstridebits="0" mmedminorstridebits="0" />
+    <units>km/h</units>
+    <decimalpl>1</decimalpl>
+    <datatype>0</datatype>
+    <unittype>0</unittype>
+    <DALINK index="0" />
+    <MATH equation="X/10">
+      <VAR id="X" />
+    </MATH>
+  </XDFCONSTANT>
+</XDFFORMAT>

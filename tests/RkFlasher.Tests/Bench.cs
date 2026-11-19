@@ -32,6 +32,8 @@ public sealed class Bench : IDisposable
     /// <summary>The emulator's default memory pattern, so tests can predict bytes.</summary>
     public static byte At(uint address) => (byte)(address + (address >> 8));
 
+    public void DropNextTesterFrames(int n) => Emu.DropNextRequests(n);
+
     public void Dispose()
     {
         Emu.Dispose();

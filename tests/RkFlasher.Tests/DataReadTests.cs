@@ -15,22 +15,22 @@ public class DataReadTests
         using var bus = new LoopbackCanBus();
         using var emu = new RkEcuEmulator(bus, ecu: 0x0E, version: "37805-RK2-A960");
         emu.Dids[0xF190] = Encoding.ASCII.GetBytes("19UUA9F50CA000000");   // 17 bytes: multi-frame reply
-        emu.Dids[0xF18C] = new byte[] { 0x01, 0xA2, 0xFF };                 // not text: shown as hex
+        // F110 is probed but not provided here -> reported as missing, not logged.
 
         var lines = new List<string>();
         var items = RkDataRead.ReadAll(bus.TesterLink, 0x0E, lines.Add, timeoutMs: 1000);
 
-        Assert.Equal(RkDataRead.Identifiers.Length, items.Count);
+        Assert.Equal(RkDataRead.Identifiers.Length, items.Count);          // only F181, F190, F110 are probed
         Assert.Equal("37805-RK2-A960", items.Single(i => i.Did == 0xF181).Text);
         Assert.Equal("19UUA9F50CA000000", items.Single(i => i.Did == 0xF190).Text);
-        Assert.Equal("01 A2 FF", items.Single(i => i.Did == 0xF18C).Text);
 
-        var missing = items.Single(i => i.Did == 0xF187);
+        var missing = items.Single(i => i.Did == 0xF110);
         Assert.Null(missing.Value);
         Assert.Contains("NRC 31", missing.Note);
 
-        Assert.Equal(3, lines.Count);                                       // only answered identifiers are logged
+        Assert.Equal(2, lines.Count);                                      // only answered identifiers are logged
         Assert.Contains("F190 VIN: 19UUA9F50CA000000", lines);
+        Assert.DoesNotContain(items, i => i.Did == 0xF187);               // part/serial no longer probed
     }
 
     [Fact]

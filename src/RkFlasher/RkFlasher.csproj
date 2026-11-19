@@ -15,6 +15,21 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The logo (assets/make_logo.py draws it) as the window icon. -->
+    <AvaloniaResource Include="..\..\assets\rkflasher-256.png" Link="Assets\rkflasher.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- What the app needs at run time travels with it: the definition
+         files and the CAN adapter library. -->
+    <Content Include="..\..\defs\*.json" Link="defs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- libusb 1.0.30 (LGPL 2.1, native/osx-arm64/libusb-COPYING.txt), kept in the
+         repository so a build does not depend on what the build machine has. -->
+    <Content Include="..\..\native\osx-arm64\libusb-1.0.dylib" Link="libusb-1.0.dylib"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="System.IO.Ports" Version="8.0.0" />
     <PackageReference Include="Avalonia" Version="12.1.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.2" />

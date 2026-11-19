@@ -19,9 +19,16 @@ public partial class App : Application
             // Close when the main window closes, rather than when the last
             // window does, so nothing keeps the process alive off-screen.
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            desktop.MainWindow = new MainWindow
+            var main = new MainWindow
             {
                 Title = "RKFlasher " + typeof(App).Assembly.GetName().Version.ToString(3),
+            };
+            desktop.MainWindow = main;
+            // First launch: the setup window, over the main one.
+            main.Opened += async (_, _) =>
+            {
+                if (RkSetup.Needed())
+                    await new SetupWindow().ShowDialog<bool>(main);
             };
         }
 

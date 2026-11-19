@@ -16,15 +16,28 @@ public class IdentifyTests
         var results = RkIdentify.Probe(bus.TesterLink, RkIdentify.EcuCandidates,
                                        line => lines.Add(line), timeoutMs: 2000);
 
-        Assert.Equal(3, results.Count);
+        // Early-stop: 0x0E is silent, 0x10 answers and probing stops there (0x11 never asked).
+        Assert.Equal(2, results.Count);
+        Assert.Equal(0x0E, results[0].Ecu);
+        Assert.Equal("no answer", results[0].Error);
 
         var hit = results.Single(r => r.Ecu == 0x10);
         Assert.Null(hit.Error);
         Assert.Equal("37820-RK2-A960", hit.Version);
         Assert.Equal(new[] { "identified 18DA10F1: 37820-RK2-A960" }, lines);   // silent addresses log nothing
+        Assert.DoesNotContain(results, r => r.Ecu == 0x11);                     // never reached
+    }
 
-        Assert.All(results.Where(r => r.Ecu != 0x10),
-                   r => Assert.Equal("no answer", r.Error));
+
+    [Fact]
+    public void ProbeStopsAt0x0E_WithoutAskingTheOthers()
+    {
+        using var bus = new LoopbackCanBus();
+        using var emu = new RkEcuEmulator(bus, ecu: 0x0E, version: "37805-RK2-A960");
+        var results = RkIdentify.Probe(bus.TesterLink, RkIdentify.EcuCandidates, null, timeoutMs: 2000);
+        Assert.Single(results);                         // 0x0E answered first, nothing else probed
+        Assert.Equal(0x0E, results[0].Ecu);
+        Assert.Equal("37805-RK2-A960", results[0].Version);
     }
 
     [Fact]

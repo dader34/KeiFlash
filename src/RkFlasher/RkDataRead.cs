@@ -18,8 +18,6 @@ public static class RkDataRead
     {
         (0xF181, "calibration ID"),
         (0xF190, "VIN"),
-        (0xF187, "part number"),
-        (0xF18C, "serial number"),
         (0xF110, "ECU identification"),
     };
 
