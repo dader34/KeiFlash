@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dist/RKFlasher.app: a self-contained macOS app (its own .NET
+# Builds dist/KeiFlash.app: a self-contained macOS app (its own .NET
 # runtime, the CAN adapter library, the definition files, the icon).
 # Nothing needs installing on the Mac it is copied to.
 #
@@ -7,26 +7,26 @@
 set -e
 cd "$(dirname "$0")/.."
 RID="${1:-osx-arm64}"
-OUT="dist/RKFlasher.app"
-VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/RkFlasher/RkFlasher.csproj)
+OUT="dist/KeiFlash.app"
+VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/KeiFlash/KeiFlash.csproj)
 
 rm -rf "$OUT" dist/publish
-dotnet publish src/RkFlasher -c Release -r "$RID" --self-contained true \
+dotnet publish src/KeiFlash -c Release -r "$RID" --self-contained true \
     -p:PublishSingleFile=false -o dist/publish
 
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp -R dist/publish/. "$OUT/Contents/MacOS/"
-cp assets/rkflasher.icns "$OUT/Contents/Resources/"
+cp assets/keiflash.icns "$OUT/Contents/Resources/"
 cat > "$OUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>RKFlasher</string>
-  <key>CFBundleDisplayName</key><string>RKFlasher</string>
-  <key>CFBundleIdentifier</key><string>app.rkflasher</string>
-  <key>CFBundleExecutable</key><string>RkFlasher</string>
-  <key>CFBundleIconFile</key><string>rkflasher.icns</string>
+  <key>CFBundleName</key><string>KeiFlash</string>
+  <key>CFBundleDisplayName</key><string>KeiFlash</string>
+  <key>CFBundleIdentifier</key><string>app.keiflash</string>
+  <key>CFBundleExecutable</key><string>KeiFlash</string>
+  <key>CFBundleIconFile</key><string>keiflash.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>

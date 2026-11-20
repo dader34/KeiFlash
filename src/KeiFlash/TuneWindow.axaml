@@ -1,0 +1,39 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="KeiFlash.TuneWindow"
+        Width="1000" Height="700"
+        MinWidth="780" MinHeight="520"
+        Title="KeiFlash — Tune">
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="12">
+
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,0,0,8">
+      <Button Grid.Column="0" x:Name="OpenImageButton" Content="Open image…"
+              Click="OnOpenImage" />
+      <Button Grid.Column="1" x:Name="OpenDefsButton" Margin="8,0,0,0"
+              Content="Open defs…" Click="OnOpenDefs" />
+      <TextBlock Grid.Column="2" x:Name="StatusText" Margin="12,0,0,0"
+                 VerticalAlignment="Center" TextWrapping="Wrap"
+                 Text="open an image (.bin dump or .rwd rewrite) and a defs file" />
+      <Button Grid.Column="3" x:Name="SaveBinButton" Margin="8,0,0,0"
+              Content="Save .bin…" Click="OnSaveBin" IsEnabled="False" />
+      <Button Grid.Column="4" x:Name="SaveRwdButton" Margin="8,0,0,0"
+              Content="Save .rwd…" Click="OnSaveRwd" IsEnabled="False" />
+    </Grid>
+
+    <TextBox Grid.Row="1" x:Name="SearchBox" Margin="0,0,0,8"
+             Watermark="filter by name, id or address" TextChanged="OnSearchChanged" />
+
+    <Grid Grid.Row="2" ColumnDefinitions="340,*">
+      <ListBox Grid.Column="0" x:Name="EntryList" SelectionChanged="OnEntrySelected" />
+      <ScrollViewer Grid.Column="1" Margin="8,0,0,0" HorizontalScrollBarVisibility="Auto">
+        <StackPanel x:Name="EditorPanel" MinWidth="220" />
+      </ScrollViewer>
+    </Grid>
+
+    <TextBox Grid.Row="3" x:Name="LogBox" Height="120" Margin="0,8,0,0"
+             IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+             FontFamily="JetBrains Mono, Menlo, monospace" />
+
+  </Grid>
+</Window>

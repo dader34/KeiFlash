@@ -1,0 +1,33 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="KeiFlash.ReadRangeWindow"
+        Width="400" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Icon="avares://KeiFlash/Assets/keiflash.png"
+        Title="Read ECM">
+  <StackPanel Margin="18" Spacing="6">
+    <TextBlock Text="What should be read?" FontWeight="SemiBold" Margin="0,0,0,4" />
+    <RadioButton x:Name="FullChoice" GroupName="range" IsChecked="True"
+                 Content="Full ECM  ·  0x000000 – 0x1FFFFF" />
+    <RadioButton x:Name="ProgramChoice" GroupName="range"
+                 Content="Program  ·  0x020000 – 0x17FFFF" />
+    <RadioButton x:Name="CalChoice" GroupName="range"
+                 Content="Calibration  ·  0x180000 – 0x1FFFFF" />
+    <RadioButton x:Name="BootChoice" GroupName="range"
+                 Content="Boot block  ·  0x000000 – 0x01FFFF" />
+    <RadioButton x:Name="CustomChoice" GroupName="range" Content="Custom range" />
+    <StackPanel Orientation="Horizontal" Spacing="6" Margin="28,0,0,0"
+                IsEnabled="{Binding #CustomChoice.IsChecked}">
+      <TextBlock Text="start 0x" VerticalAlignment="Center" />
+      <TextBox x:Name="StartHex" Width="90" Text="0" />
+      <TextBlock Text="end 0x" VerticalAlignment="Center" Margin="8,0,0,0" />
+      <TextBox x:Name="EndHex" Width="90" Text="200000" />
+    </StackPanel>
+    <TextBlock x:Name="ErrorText" Foreground="#E5484D" TextWrapping="Wrap"
+               IsVisible="{Binding $self.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+      <Button Content="Cancel" Click="OnCancel" IsCancel="True" />
+      <Button Content="Read" Click="OnRead" IsDefault="True" />
+    </StackPanel>
+  </StackPanel>
+</Window>

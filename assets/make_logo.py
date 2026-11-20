@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Writes rkflasher.svg: an italic RK monogram on a dark tile. The letters are
+"""Writes keiflash.svg: an italic KF monogram on a dark tile. The letters are
 defined upright and sheared here, so the file has no transforms and renders
 the same everywhere.   python3 assets/make_logo.py"""
 import math, os, re
 
 SHEAR = math.tan(math.radians(14))
 BASE = 734                      # baseline of the letters
-R = ("M196 290 H424 Q522 290 522 388 V452 Q522 520 462 542 L548 734 H432 L356 552 H300 V734 H196 Z "
-     "M300 386 H398 Q418 386 418 406 V436 Q418 456 398 456 H300 Z")
-K = "M584 290 H688 V462 L812 290 H936 L786 492 L948 734 H826 L718 566 L688 606 V734 H584 Z"
+# K, drawn from x 196, then F from x 584: straight strokes only, so the shear keeps them crisp
+K = "M196 290 H300 V462 L424 290 H548 L398 492 L560 734 H438 L330 566 L300 606 V734 H196 Z"
+F = "M584 290 H924 V386 H688 V464 H868 V556 H688 V734 H584 Z"
 BAR_R = "M196 776 H690 V810 H196 Z"
 BAR_W = "M714 776 H948 V810 H714 Z"
 
@@ -49,10 +49,10 @@ svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
     </linearGradient>
   </defs>
   <rect x="32" y="32" width="960" height="960" rx="212" fill="url(#bg)"/>
-  <path fill="#f4f5f7" fill-rule="evenodd" d="%s"/>
+  <path fill="#f4f5f7" d="%s"/>
   <path fill="#e5202c" d="%s"/>
   <path fill="#e5202c" d="%s"/>
   <path fill="#f4f5f7" d="%s"/>
 </svg>
-''' % (sheared(R, dx), sheared(K, dx), sheared(BAR_R, dx), sheared(BAR_W, dx))
-open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rkflasher.svg'), 'w').write(svg)
+''' % (sheared(K, dx), sheared(F, dx), sheared(BAR_R, dx), sheared(BAR_W, dx))
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'keiflash.svg'), 'w').write(svg)

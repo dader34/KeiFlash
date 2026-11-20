@@ -3,7 +3,7 @@
   <XDFHEADER>
     <flags>0x1</flags>
     <deftitle>RK2 A960 - app bin (0x20000-0x1FFFFF)</deftitle>
-    <description>2012 Acura TL SH-AWD ECM, 37805-RK2-A960. Addresses in descriptions are ROM addresses. TunerPro does not fix the ROM checksums: RKFlasher corrects them when it loads the bin.</description>
+    <description>2012 Acura TL SH-AWD ECM, 37805-RK2-A960. Addresses in descriptions are ROM addresses. TunerPro does not fix the ROM checksums: KeiFlash corrects them when it loads the bin.</description>
     <BASEOFFSET offset="131072" subtract="1" />
     <DEFAULTS datasizeinbits="16" sigdigits="2" outputtype="1" signed="1" lsbfirst="0" float="0" />
     <REGION type="0xFFFFFFFF" startaddress="0x0" size="0x1E0000" regionflags="0x0" name="Binary File" desc="The bin this definition is for" />
