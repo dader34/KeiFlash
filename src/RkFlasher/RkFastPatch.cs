@@ -87,6 +87,34 @@ public sealed class RkFastPatch
         return null;
     }
 
+    /// <summary>Every patch file in the defs folder Find() would use, in name order.</summary>
+    public static List<string> FindAll()
+    {
+        string first = Find();
+        if (first is null)
+            return new List<string>();
+        return Directory.GetFiles(Path.GetDirectoryName(first), "*fastpatch*.json").OrderBy(p => p).ToList();
+    }
+
+    /// <summary>
+    /// The patch for this image out of several (one per program version):
+    /// the one already installed in it, else the one that fits it. Null when
+    /// none does; why is then the first patch's reason.
+    /// </summary>
+    public static RkFastPatch For(IReadOnlyList<RkFastPatch> patches, byte[] image, out string why)
+    {
+        why = null;
+        foreach (RkFastPatch p in patches)
+            if (p.IsInstalled(image))
+                return p;
+        foreach (RkFastPatch p in patches)
+            if (p.WhyNot(image) is null)
+                return p;
+        if (patches.Count > 0)
+            why = patches[0].WhyNot(image);
+        return null;
+    }
+
     private static bool Holds(byte[] image, uint address, byte[] bytes) =>
         image.AsSpan((int)(address - RkRomChecksum.Base), bytes.Length).SequenceEqual(bytes);
 

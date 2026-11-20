@@ -237,20 +237,27 @@ public sealed class FastTests
     [Fact]
     public void TheShippedPatchFileParses()
     {
-        string path = RkFastPatch.Find();
-        if (path is null)
+        // one patch file per program version; each has the same four runs
+        var paths = RkFastPatch.FindAll();
+        if (paths.Count == 0)
             return;                                             // run from a checkout without defs/
-        RkFastPatch patch = RkFastPatch.Load(path);
-        Assert.Equal(4, patch.Runs.Count);
-        Assert.Contains(patch.Runs, r => r.Address == 0x214F4 && r.Old.Length == 4);
-        Assert.Contains(patch.Runs, r => r.Address == 0x18F41C && r.Old.Length == 4);
+        foreach (string path in paths)
+        {
+            RkFastPatch patch = RkFastPatch.Load(path);
+            Assert.Equal(4, patch.Runs.Count);
+            Assert.Contains(patch.Runs, r => r.Address == 0x214F4 && r.Old.Length == 4);
+        }
+        RkFastPatch a960 = RkFastPatch.Load(paths.Single(x => x.Contains("a960")));
+        Assert.Contains(a960.Runs, r => r.Address == 0x18F41C && r.Old.Length == 4);
+        RkFastPatch p3070 = RkFastPatch.Load(paths.Single(x => x.Contains("3070")));
+        Assert.Contains(p3070.Runs, r => r.Address == 0x1901F0 && r.Old.Length == 4);
     }
 
     [Fact]
     public void TheShippedPatchFitsTheRealStockImage()
     {
         // Needs the tl-ecu checkout next to this one (Honda data is not in git).
-        string patchPath = RkFastPatch.Find();
+        string patchPath = RkFastPatch.FindAll().FirstOrDefault(x => x.Contains("a960"));
         string stock = patchPath is null ? null : Path.GetFullPath(Path.Combine(
             Path.GetDirectoryName(patchPath), "..", "..", "tl-ecu", "data", "37805-RK2-A960-M5.bin"));
         if (stock is null || !File.Exists(stock))
@@ -857,5 +864,66 @@ public sealed class SecurityLevelTests
         Assert.False(r.Single(x => x.Level == 0x03).Accepted);
         Assert.True(r.Single(x => x.Level == 0x05).Accepted);
         Assert.True(r.Single(x => x.Level == 0x41).Accepted);
+    }
+}
+
+public sealed class PatchChoiceTests
+{
+    private const string ForA = @"{ ""name"": ""for A"", ""built_from"": ""a"", ""runs"": [
+        { ""address"": ""0x0214F4"", ""old"": ""00000000"", ""new"": ""481BF210"" } ] }";
+    private const string ForB = @"{ ""name"": ""for B"", ""built_from"": ""b"", ""runs"": [
+        { ""address"": ""0x0214F4"", ""old"": ""11223344"", ""new"": ""481BF660"" } ] }";
+
+    [Fact]
+    public void ThePatchThatFitsTheImageIsChosen()
+    {
+        var patches = new List<RkFastPatch> { RkFastPatch.Parse(ForA), RkFastPatch.Parse(ForB) };
+        byte[] a = RwdFixture.PlainImage();                              // zeros at the site: fits A
+        byte[] b = (byte[])a.Clone();
+        new byte[] { 0x11, 0x22, 0x33, 0x44 }.CopyTo(b, 0x14F4);         // fits B
+        byte[] neither = (byte[])a.Clone();
+        neither[0x14F4] = 0x99;
+
+        Assert.Equal("for A", RkFastPatch.For(patches, a, out string why).Name);
+        Assert.Null(why);
+        Assert.Equal("for B", RkFastPatch.For(patches, b, out _).Name);
+        Assert.Null(RkFastPatch.For(patches, neither, out why));
+        Assert.NotNull(why);
+        // an image that already carries one of them names that one
+        byte[] patched = patches[1].Apply(RkRomChecksum.FixBoth(b));
+        Assert.Equal("for B", RkFastPatch.For(patches, patched, out _).Name);
+    }
+}
+
+public sealed class ShippedPatchesCheck
+{
+    /// <summary>
+    /// Not a unit test: with RK_STOCK_A (stock A960 app bin) and RK_STOCK_B
+    /// (stock 3070 app bin), checks that the shipped patch files each fit
+    /// their own program and neither fits the other.
+    /// </summary>
+    [Fact]
+    public void EachShippedPatchFitsOnlyItsOwnProgram()
+    {
+        string pa = Environment.GetEnvironmentVariable("RK_STOCK_A"), pb = Environment.GetEnvironmentVariable("RK_STOCK_B");
+        if (string.IsNullOrEmpty(pa) || string.IsNullOrEmpty(pb))
+            return;
+        string dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "defs", "rk2-a960-fastpatch.json")))
+            dir = Path.GetDirectoryName(dir);
+        var patches = Directory.GetFiles(Path.Combine(dir, "defs"), "*fastpatch*.json").OrderBy(p => p)
+            .Select(RkFastPatch.Load).ToList();
+        Assert.Equal(2, patches.Count);
+        byte[] a = File.ReadAllBytes(pa), b = File.ReadAllBytes(pb);
+        RkFastPatch forA = RkFastPatch.For(patches, a, out _), forB = RkFastPatch.For(patches, b, out _);
+        Assert.NotNull(forA);
+        Assert.NotNull(forB);
+        Assert.NotSame(forA, forB);
+        Assert.NotNull(forA.WhyNot(b));
+        Assert.NotNull(forB.WhyNot(a));
+        byte[] patchedB = forB.Apply(b);
+        Assert.True(RkRomChecksum.IsValid(patchedB));
+        Assert.Same(forB, RkFastPatch.For(patches, patchedB, out _));
+        Assert.Equal(File.ReadAllBytes(Environment.GetEnvironmentVariable("RK_PATCHED_B")), patchedB);
     }
 }

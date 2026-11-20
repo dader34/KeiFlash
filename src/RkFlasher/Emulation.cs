@@ -550,8 +550,18 @@ public sealed class RkEcuEmulator : IDisposable
             SendSingle(new byte[] { 0x67, request[1], (byte)(SeedOther >> 8), (byte)SeedOther,
                 (byte)(request[1] == 0x05 ? 0x0B : 0x00) });
         }
-        else if ((request[1] == 0x04 || request[1] == 0x06) && request.Length == 4 && AppPresent)
+        else if (request[1] == 0x06 && request.Length == 4 && AppPresent)
         {
+            SendSingle(new byte[] { 0x7F, 0x27, 0x13 });        // 05's key must carry the algorithm byte
+        }
+        else if (((request[1] == 0x04 && request.Length == 4) || (request[1] == 0x06 && request.Length == 5))
+                 && AppPresent)
+        {
+            if (request[1] == 0x06 && request[4] != 0x0B)
+            {
+                SendSingle(new byte[] { 0x7F, 0x27, 0x35 });
+                return;
+            }
             if (_seedLevel != request[1] - 1)
             {
                 SendSingle(new byte[] { 0x7F, 0x27, 0x24 });    // request sequence error

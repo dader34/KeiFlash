@@ -24,7 +24,8 @@ public partial class MainWindow : Window
     private string _flashPath;
     private CancellationTokenSource _flashCts;
     private byte[] _knownApp;                            // the app image this session last read or wrote; null = unknown
-    private RkFastPatch _fastPatch;                      // defs/*fastpatch*.json, when found
+    private RkFastPatch _fastPatch;                      // the patch that fits the armed image, if any
+    private readonly List<RkFastPatch> _fastPatches = new();   // defs/*fastpatch*.json, one per program version
     private bool _fastPatchLooked;
 
     /// <summary>gs_usb adapters first (candleLight firmware, no serial port), then slcan serial ports.</summary>
@@ -947,23 +948,22 @@ public partial class MainWindow : Window
                 _fastPatchLooked = true;
                 try
                 {
-                    string patchPath = RkFastPatch.Find();
-                    if (patchPath is not null)
-                        _fastPatch = RkFastPatch.Load(patchPath);
+                    foreach (string patchPath in RkFastPatch.FindAll())
+                        _fastPatches.Add(RkFastPatch.Load(patchPath));
                 }
                 catch (Exception ex)
                 {
                     Log("fast patch file ignored: " + ex.Message);
                 }
             }
-            string noPatch = _fastPatch?.WhyNot(image.Plain);
+            // one patch file per program version: the one for this image, if any
+            _fastPatch = RkFastPatch.For(_fastPatches, image.Plain, out string noPatch);
             PatchBox.IsChecked = false;
-            PatchBox.IsVisible = _fastPatch is not null && noPatch is null;
+            PatchBox.IsVisible = _fastPatch is not null && !_fastPatch.IsInstalled(image.Plain);
             if (_fastPatch is not null && _fastPatch.IsInstalled(image.Plain))
                 Log("this image carries the fast read/write patch");
-
-            else if (_fastPatch is not null && noPatch is not null)
-                Log("fast read/write patch does not fit this image: " + noPatch);
+            else if (_fastPatch is null && noPatch is not null)
+                Log("fast read/write is not available for this program version");
             FlashButton.Content = "Confirm flash";
             FlashFileText.Text = Path.GetFileName(path);
             FlashHintText.Text = "Erases and rewrites the ECM. Click Confirm flash to start.";

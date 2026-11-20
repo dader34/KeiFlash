@@ -286,7 +286,13 @@ public static class RkSecurity
             ushort k = level == 0x03 ? Key03(seed)
                      : level == 0x05 ? Key05(seed)
                      : Key01(seed, keys01.K0, keys01.K1, keys01.K2);
-            key = new byte[] { 0x27, (byte)(level + 1), (byte)(k >> 8), (byte)k };
+            // Level 05 names an algorithm in its seed reply (0x0B) and, like 41,
+            // wants it repeated after the key; without it the ECM answers
+            // "wrong message length" (seen on a real ECM). 01 and 03 take the
+            // bare key.
+            key = level == 0x05 && resp.Length >= 5
+                ? new byte[] { 0x27, (byte)(level + 1), (byte)(k >> 8), (byte)k, resp[4] }
+                : new byte[] { 0x27, (byte)(level + 1), (byte)(k >> 8), (byte)k };
         }
         uds.Send(key);
         resp = uds.Receive(timeoutMs);

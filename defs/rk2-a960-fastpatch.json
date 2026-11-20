@@ -1,7 +1,7 @@
 {
  "name": "RK2 fast read + fast write annexes",
  "built_from": "37805-RK2-A960-M5.bin",
- "note": "apply every run (old bytes must match), then rebalance the ROM checksum words 0x05FFFA and 0x1FFFFA; proven on the tl-ecu emulator bench, not on hardware",
+ "note": "apply every run (old bytes must match), then rebalance the ROM checksum words 0x05FFFA and 0x1FFFFA; each version is proven on the tl-ecu emulator bench (tools/test_bench_fast.py) before its file is written",
  "annex_window": [
   "0x1E0700",
   "0x1E1500"
