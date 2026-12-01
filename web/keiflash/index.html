@@ -44,6 +44,7 @@
       <button data-tab="read"><span class="k"></span><span>Read</span></button>
       <button data-tab="flash"><span class="k"></span><span>Flash</span></button>
       <button data-tab="backups"><span class="k"></span><span>Backups</span></button>
+      <button data-tab="logs"><span class="k"></span><span>Logs</span></button>
       <button data-tab="console"><span class="k"></span><span>Console</span></button>
     </nav>
 
@@ -93,7 +94,7 @@
           <div class="tools">
             <label class="tick inline"><input type="checkbox" id="liveRec" checked> Record</label>
             <button class="px" id="btnLive">Start</button>
-            <button class="px ghost" id="btnLiveSave" hidden>Save recording</button>
+            <button class="px ghost" id="btnLiveSave" hidden>Open in Logs</button>
           </div>
         </div>
         <div class="tiles" id="tiles"></div>
@@ -158,6 +159,23 @@
           <p>Whole-ECM reads kept in this browser. A flash needs one of the connected ECM first.</p>
         </div>
         <div class="blist" id="blist"></div>
+      </section>
+
+      <!-- LOGS -->
+      <section class="tab" id="tab-logs" hidden>
+        <div class="head2">
+          <h2>Logs</h2>
+          <p>Live-data recordings, saved in this browser when you stop recording.</p>
+        </div>
+        <div class="card viewer" id="viewer" hidden>
+          <div class="vhead">
+            <div><h3 id="vTitle"></h3><p class="note" id="vSub"></p></div>
+            <div class="tools"><select id="vKey" aria-label="Value to chart"></select><button class="px ghost sm" id="vClose">Close</button></div>
+          </div>
+          <div class="vstats" id="vStats"></div>
+          <div class="chart" id="vChart"></div>
+        </div>
+        <div class="blist" id="llist"></div>
       </section>
 
       <!-- CONSOLE -->

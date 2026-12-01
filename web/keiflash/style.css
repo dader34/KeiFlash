@@ -149,6 +149,18 @@ h3{font:400 17px var(--px);margin:0 0 12px;color:var(--sakura-d)}
 .tile.big b{font-size:40px}
 .tiles .none{grid-column:1/-1}
 
+/* ---------- logs ---------- */
+.viewer{margin-bottom:14px}
+.vhead{display:flex;justify-content:space-between;gap:14px;align-items:start;flex-wrap:wrap}
+.vhead h3{margin:0;color:var(--ink);font-size:18px}
+.vhead p{margin:2px 0 0}
+.viewer select{font:15px var(--body);padding:7px 10px;border:0;background:var(--paper);color:var(--ink);box-shadow:inset 0 0 0 2px var(--line);min-height:34px;max-width:260px}
+.vstats{display:flex;gap:22px;margin:12px 0 6px;font:14px var(--px);color:var(--ink2);flex-wrap:wrap}
+.vstats b{font:400 20px var(--px);color:var(--ink);margin-left:6px}
+.chart{position:relative;height:240px}
+.chart svg{position:absolute;inset:0;width:100%;height:100%}
+.chart text{font:12px var(--body);fill:var(--ink2)}
+
 /* ---------- read ---------- */
 .presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
 .preset{text-align:left;border:0;cursor:pointer;padding:14px 16px;background:var(--paper);clip-path:var(--step);box-shadow:inset 0 0 0 2px var(--line);transition:transform .12s}

@@ -8,7 +8,7 @@
 import {GsUsb, DEVICES} from './gsusb.js';
 import {IsoTp, hex, bytes} from './isotp.js';
 import * as rk from './rk.js';
-import {saveBackup, listBackups, getBackup, deleteBackup, backupFor, originals, renameBackup} from './store.js';
+import {saveBackup, listBackups, getBackup, deleteBackup, backupFor, originals, renameBackup, saveLog, listLogs, getLog, deleteLog, renameLog} from './store.js';
 import {startSakura} from './sakura.js';
 import {logoSvg, setFavicon} from './logo.js';
 import {icon} from './icons.js';
@@ -96,6 +96,7 @@ function tab(name) {
   $$('.rail button').forEach(b => b.dataset.tab === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $$('.tab').forEach(t => { t.hidden = t.id !== 'tab-' + name; });
   if (name === 'backups') renderBackups();
+  if (name === 'logs') renderLogs();
   if (name === 'flash') renderGate();
 }
 $$('.rail button').forEach(b => { b.onclick = () => tab(b.dataset.tab); });
@@ -347,17 +348,140 @@ $('#btnLive').onclick = () => {
       $('#liveRec').disabled = false;
       S.liveCols = cols;
       if (record && S.liveRows.length) {
-        $('#btnLiveSave').hidden = false;
-        $('#liveNote').textContent = `Stopped · ${S.liveRows.length.toLocaleString()} rows recorded · save them before starting again`;
-        log(`live: stopped, ${S.liveRows.length} rows recorded`);
+        const rows = S.liveRows.length;
+        try {
+          S.lastLog = await saveLog({when: new Date().toISOString(), version: S.ecm?.version || '', vin: S.ecm?.vin || '',
+            ecu: S.ecm?.ecu, source, seconds: secs, rows, columns: cols, csv: live.csv(cols, S.liveRows)});
+          $('#btnLiveSave').hidden = false;
+          $('#liveNote').textContent = `Stopped · ${rows.toLocaleString()} rows saved to Logs`;
+          log(`live: stopped, ${rows} rows saved to Logs`);
+        } catch (e) {
+          $('#liveNote').textContent = 'Stopped · the recording could not be saved: ' + e.message;
+          log('live: recording not saved: ' + e.message, 'er');
+        }
+        S.liveRows = [];
       } else $('#liveNote').textContent = 'Stopped.';
     }
   }));
 };
 
-$('#btnLiveSave').onclick = () => {
-  if (!S.liveRows?.length) return;
-  download(new Blob([live.csv(S.liveCols, S.liveRows)], {type: 'text/csv'}), `live-${S.ecm?.version || 'ecm'}-${stamp()}.csv`);
+$('#btnLiveSave').onclick = () => { tab('logs'); if (S.lastLog) openLog(S.lastLog); };
+
+// ---------------------------------------------------------------- logs
+
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const logTitle = l => l.name || `${l.version || 'ECM'} · ${new Date(l.when).toLocaleString()}`;
+
+async function renderLogs() {
+  const list = await listLogs().catch(() => []);
+  const el = $('#llist');
+  if (!list.length) { el.innerHTML = `<div class="none"><b>${icon('logs')}</b>No recordings yet. Record on the Live tab and stop: it is saved here.</div>`; return; }
+  el.innerHTML = list.map(l => `<div class="brow">
+    <div class="bname" data-lid="${l.id}"><b>${esc(logTitle(l))}</b><small>${l.name ? esc(new Date(l.when).toLocaleString()) + ' · ' : ''}${mmss(l.seconds || 0)} · ${(l.rows || 0).toLocaleString()} rows · ${esc(l.source || '')}${l.vin ? ' · VIN ' + esc(l.vin) : ''}</small></div>
+    <div><small>${l.columns?.length || 0} value${l.columns?.length === 1 ? '' : 's'}</small><code>${kb(l.size)}</code></div>
+    <div class="btns"><button class="px sm" data-lview="${l.id}">View</button><button class="px sm ghost" data-lcsv="${l.id}">Save .csv</button><button class="px sm ghost" data-lren="${l.id}">Rename</button><button class="px sm ghost" data-ldel="${l.id}">Delete</button></div></div>`).join('');
+}
+
+/** A recording's CSV as {t: number[], v: {key: number[]}}. */
+function parseCsv(text) {
+  const lines = text.trim().split('\n'), keys = lines[0].split(',').slice(1);
+  const t = [], v = Object.fromEntries(keys.map(k => [k, []]));
+  for (let i = 1; i < lines.length; i++) {
+    const c = lines[i].split(',');
+    t.push(+c[0]);
+    keys.forEach((k, j) => v[k].push(c[j + 1] === '' ? null : +c[j + 1]));
+  }
+  return {t, v};
+}
+
+let viewing = null, chartRo = null;
+async function openLog(id) {
+  const l = await getLog(id);
+  if (!l) return toast('That recording is gone.');
+  const data = parseCsv(l.csv);
+  const cols = (l.columns || []).filter(c => data.v[c.key]?.some(x => x != null));
+  viewing = {l, data, cols};
+  $('#viewer').hidden = false;
+  $('#vTitle').textContent = logTitle(l);
+  $('#vSub').textContent = `${mmss(l.seconds || 0)} · ${(l.rows || 0).toLocaleString()} rows · ${l.source || ''}`;
+  const sel = $('#vKey');
+  sel.innerHTML = cols.map(c => `<option value="${c.key}">${esc(c.label)}${c.unit ? ' (' + esc(c.unit) + ')' : ''}</option>`).join('');
+  sel.value = cols.find(c => c.key === 'rpm') ? 'rpm' : cols[0]?.key || '';
+  drawChart();
+  $('#viewer').scrollIntoView({block: 'start', behavior: 'smooth'});
+}
+$('#vKey').onchange = () => drawChart();
+$('#vClose').onclick = () => { $('#viewer').hidden = true; viewing = null; };
+
+function drawChart() {
+  const box = $('#vChart');
+  if (!viewing) return;
+  const {data, cols} = viewing, key = $('#vKey').value, col = cols.find(c => c.key === key);
+  const ys = data.v[key] || [], pts = [];
+  data.t.forEach((t, i) => { if (ys[i] != null) pts.push([t, ys[i]]); });
+  if (!col || !pts.length) { box.innerHTML = ''; $('#vStats').textContent = 'No values recorded for this one.'; return; }
+  const vals = pts.map(p => p[1]), lo = Math.min(...vals), hi = Math.max(...vals), avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  $('#vStats').innerHTML = `<span>Min<b>${live.show(col, lo)}</b></span><span>Average<b>${live.show(col, avg)}</b></span><span>Max<b>${live.show(col, hi)}</b></span>${col.unit ? `<span>${esc(col.unit)}</span>` : ''}`;
+  const draw = () => {
+    const W = box.clientWidth, H = box.clientHeight, L = 52, R = 12, T = 10, B = 26;
+    const t0 = pts[0][0], t1 = Math.max(pts[pts.length - 1][0], t0 + 1);
+    const pad = (hi - lo) * 0.08 || Math.abs(hi) * 0.1 || 1, y0 = lo - pad, y1 = hi + pad;
+    const X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    const step = Math.max(1, Math.floor(pts.length / (W * 1.5)));
+    let d = '';
+    for (let i = 0; i < pts.length; i += step) d += (d ? 'L' : 'M') + X(pts[i][0]).toFixed(1) + ' ' + Y(pts[i][1]).toFixed(1);
+    const raw = (y1 - y0) / 4, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+    const stepY = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag, yt = [];
+    for (let v = Math.ceil(y0 / stepY) * stepY; v <= y1; v += stepY) yt.push(v);
+    const xt = [0, 1, 2, 3, 4].map(i => t0 + (t1 - t0) * i / 4);
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(col.label)} over time">
+      ${yt.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#f1cadb"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${live.show(col, v)}</text>`).join('')}
+      ${xt.map(t => `<text x="${X(t)}" y="${H - 6}" text-anchor="middle">${mmss(t)}</text>`).join('')}
+      <path d="${d}" fill="none" stroke="#ef5b9c" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  };
+  chartRo?.disconnect();
+  chartRo = new ResizeObserver(draw);
+  chartRo.observe(box);
+}
+
+$('#llist').onclick = async e => {
+  const g = a => e.target.closest(`[${a}]`);
+  if (g('data-lview')) return openLog(+g('data-lview').dataset.lview);
+  if (g('data-lcsv')) {
+    const l = await getLog(+g('data-lcsv').dataset.lcsv);
+    const base = l.name ? l.name.replace(/[^\w.\- ]+/g, '_') : `live-${l.version || 'ecm'}-${l.when.slice(0, 19).replace(/[:T]/g, '-')}`;
+    return download(new Blob([l.csv], {type: 'text/csv'}), base + '.csv');
+  }
+  if (g('data-lren')) {
+    const id = +g('data-lren').dataset.lren, cell = $(`.bname[data-lid="${id}"]`), l = await getLog(id);
+    cell.innerHTML = `<div class="rename"><input type="text" maxlength="80" value="${esc(l.name || logTitle(l))}" aria-label="Recording name">
+      <button class="px sm" data-lsave="${id}">Save</button><button class="px sm ghost" data-lcancel>Cancel</button></div>`;
+    const inp = cell.querySelector('input');
+    inp.focus(); inp.select();
+    inp.onkeydown = k => { if (k.key === 'Enter') cell.querySelector('[data-lsave]').click(); if (k.key === 'Escape') renderLogs(); };
+    return;
+  }
+  if (g('data-lsave')) {
+    const id = +g('data-lsave').dataset.lsave;
+    try { await renameLog(id, $(`.bname[data-lid="${id}"] input`).value); } catch (err) { toast(err.message); }
+    renderLogs();
+    if (viewing?.l.id === id) openLog(id);
+    return;
+  }
+  if (g('data-lcancel')) return renderLogs();
+  const del = g('data-ldel');
+  if (del) {
+    if (del.dataset.armed) {
+      const id = +del.dataset.ldel;
+      await deleteLog(id);
+      if (viewing?.l.id === id) $('#vClose').click();
+      log('recording deleted');
+      return renderLogs();
+    }
+    del.dataset.armed = '1';
+    del.textContent = 'Confirm delete';
+    setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete'; } }, 3000);
+  }
 };
 
 // ---------------------------------------------------------------- read

@@ -1,23 +1,26 @@
 /**
- * @file Backups of whole ECMs, kept in this browser (IndexedDB). A flash
- * outside recovery needs one for the connected ECM first.
+ * @file Backups of whole ECMs and live-data recordings, kept in this browser
+ * (IndexedDB). A flash outside recovery needs a backup of the connected ECM first.
  */
 
-const DB = 'keiflash', STORE = 'backups';
+const DB = 'keiflash', STORE = 'backups', LOGS = 'logs';
 
 function db() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE, {keyPath: 'id', autoIncrement: true});
+    const r = indexedDB.open(DB, 2);
+    r.onupgradeneeded = () => {
+      for (const name of [STORE, LOGS])
+        if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, {keyPath: 'id', autoIncrement: true});
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
 }
 
-async function tx(mode, fn) {
+async function tx(mode, fn, store = STORE) {
   const d = await db();
   return new Promise((res, rej) => {
-    const t = d.transaction(STORE, mode), s = t.objectStore(STORE);
+    const t = d.transaction(store, mode), s = t.objectStore(store);
     const out = fn(s);
     t.oncomplete = () => res(out?.result ?? out);
     t.onerror = () => rej(t.error);
@@ -63,4 +66,25 @@ export async function deleteBackup(id) {
 export async function backupFor(ecu, vin, size) {
   const all = await listBackups();
   return all.find(b => (vin ? b.vin === vin : b.ecu === ecu && !b.vin) && b.start === 0 && b.size === size) || null;
+}
+
+/** Saves a live-data recording: {when, version, vin, ecu, source, seconds, rows, columns, csv}. Resolves to its id. */
+export const saveLog = l => tx('readwrite', s => s.add(l), LOGS);
+
+/** Every recording, newest first, without its CSV. */
+export async function listLogs() {
+  const all = await tx('readonly', s => s.getAll(), LOGS);
+  return all.map(({csv, ...meta}) => ({...meta, size: csv.length})).sort((a, b) => b.id - a.id);
+}
+
+export const getLog = id => tx('readonly', s => s.get(id), LOGS);
+export const deleteLog = id => tx('readwrite', s => s.delete(id), LOGS);
+
+/** Gives a recording a name; an empty name goes back to the default. */
+export async function renameLog(id, name) {
+  const l = await getLog(id);
+  if (!l) throw new Error('that recording is gone');
+  l.name = String(name || '').trim().slice(0, 80);
+  if (!l.name) delete l.name;
+  return tx('readwrite', s => s.put(l), LOGS);
 }
