@@ -12,6 +12,7 @@ import {saveBackup, listBackups, getBackup, deleteBackup, backupFor, originals, 
 import {startSakura} from './sakura.js';
 import {logoSvg, setFavicon} from './logo.js';
 import {icon} from './icons.js';
+import * as live from './live.js';
 
 
 const $ = s => document.querySelector(s);
@@ -141,6 +142,7 @@ function syncButtons() {
   $('#btnIdentify').disabled = b || !up;
   $('#btnRead').disabled = b || !up || !S.ecm?.fam?.level41 || S.ecm?.recovery;
   $('#btnReadStop').disabled = S.busy !== 'read';
+  $('#btnLive').disabled = (b && S.busy !== 'live') || !up;
   $$('.preset').forEach(p => { p.disabled = b; });
   renderGate();
 }
@@ -291,6 +293,73 @@ async function startRead(r, opts) {
   await quietly(run('read', 'read', () => readRange(r, opts)));
 }
 
+// ---------------------------------------------------------------- live
+
+const BIG = ['rpm', 'speed_kmh', 'coolant_c', 'afr1'];
+
+function liveEmpty(text) {
+  $('#tiles').innerHTML = `<div class="none"><b>${icon('live')}</b>${esc(text)}</div>`;
+}
+
+function liveTiles(columns) {
+  const order = [...columns].sort((a, b) => (BIG.includes(b.key) - BIG.includes(a.key)) || (BIG.indexOf(a.key) - BIG.indexOf(b.key)));
+  $('#tiles').innerHTML = order.map(c => `<div class="tile${BIG.includes(c.key) ? ' big' : ''}" data-k="${c.key}">
+    <span>${esc(c.label)}</span><b>—</b><i>${esc(c.unit)}</i></div>`).join('');
+}
+
+$('#btnLive').onclick = () => {
+  if (S.busy === 'live') { S.liveStop = true; $('#btnLive').textContent = 'Stopping…'; return; }
+  if (!S.bus || !S.ecm) return toast('Identify the ECM first.');
+  const record = $('#liveRec').checked;
+  S.liveStop = false;
+  S.liveRows = [];
+  $('#btnLiveSave').hidden = true;
+  quietly(run('live', 'live', async () => {
+    $('#btnLive').textContent = 'Stop';
+    $('#liveRec').disabled = true;
+    liveEmpty('Asking the ECM which values it answers…');
+    const t = new IsoTp(S.bus, S.ecm.ecu, trace);
+    let cols = [], q = false, last = {}, secs = 0, source = '';
+    try {
+      await live.liveLoop(t, {
+        dataList: S.ecm.fam?.prefix === '37805-RK2',
+        stop: () => S.liveStop || !S.bus,
+        log,
+        onStart: (c, src) => { cols = c; source = src; liveTiles(c); },
+        onRound: (t1, latest) => {
+          last = latest; secs = t1;
+          if (record && S.liveRows.length < 500000) S.liveRows.push([t1, {...latest}]);
+          if (q) return;
+          q = true;
+          requestAnimationFrame(() => {
+            q = false;
+            for (const c of cols) {
+              const el = $(`.tile[data-k="${c.key}"] b`);
+              if (el) el.textContent = live.show(c, last[c.key]);
+            }
+            const m = Math.floor(secs / 60), s2 = String(Math.floor(secs % 60)).padStart(2, '0');
+            $('#liveNote').textContent = `${source} · ${record ? `recording, ${S.liveRows.length.toLocaleString()} rows` : 'not recording'} · ${m}:${s2}`;
+          });
+        },
+      });
+    } finally {
+      $('#btnLive').textContent = 'Start';
+      $('#liveRec').disabled = false;
+      S.liveCols = cols;
+      if (record && S.liveRows.length) {
+        $('#btnLiveSave').hidden = false;
+        $('#liveNote').textContent = `Stopped · ${S.liveRows.length.toLocaleString()} rows recorded · save them before starting again`;
+        log(`live: stopped, ${S.liveRows.length} rows recorded`);
+      } else $('#liveNote').textContent = 'Stopped.';
+    }
+  }));
+};
+
+$('#btnLiveSave').onclick = () => {
+  if (!S.liveRows?.length) return;
+  download(new Blob([live.csv(S.liveCols, S.liveRows)], {type: 'text/csv'}), `live-${S.ecm?.version || 'ecm'}-${stamp()}.csv`);
+};
+
 // ---------------------------------------------------------------- read
 
 /** The connected ECM's flash map, or the TL's before one is identified. */
@@ -299,30 +368,28 @@ const flashMap = () => S.ecm?.fam?.readEnd ? S.ecm.fam : rk.FAMILIES[0];
 function presets() {
   const f = flashMap(), end = f.readEnd;
   return [
-    {name: 'Boot block', start: 0, end: f.bootEnd, sub: 'The pre-loader no rewrite file contains'},
+    {name: 'Boot block', start: 0, end: f.bootEnd, sub: 'The pre-loader, in no rewrite file'},
     {name: 'Program + calibration', start: f.bootEnd, end, sub: 'What a rewrite file covers'},
     {name: 'Whole ECM', start: 0, end, sub: 'Kept as this ECM\'s backup'},
+    {name: 'Custom', custom: true, sub: 'Any range you type in'},
   ];
 }
 function renderPresets() {
   $('#presets').innerHTML = presets().map((p, i) => `<button class="preset" data-i="${i}" aria-pressed="${i === S.preset}">
-    <b>${esc(p.name)}</b><span>${esc(p.sub)}</span><span><code>0x${hex(p.start, 6)}–0x${hex(p.end - 1, 6)}</code> · ${kb(p.end - p.start)} · about ${dur((p.end - p.start) / 3900)}</span></button>`).join('');
+    <b>${esc(p.name)}</b><span>${esc(p.sub)}</span>${p.custom ? '<span>From and To appear below</span>' : `<span>${kb(p.end - p.start)} · about ${dur((p.end - p.start) / 3900)}</span>`}</button>`).join('');
   pick(S.preset);
 }
 function pick(i) {
   S.preset = i;
   const p = presets()[i];
-  $('#rStart').value = '0x' + hex(p.start, 6);
-  $('#rEnd').value = '0x' + hex(p.end, 6);
+  $$('.range').forEach(l => { l.hidden = !p.custom; });
+  if (!p.custom) {
+    $('#rStart').value = '0x' + hex(p.start, 6);
+    $('#rEnd').value = '0x' + hex(p.end, 6);
+  } else $('#rStart').focus();
   $$('.preset').forEach(b => b.setAttribute('aria-pressed', +b.dataset.i === i));
-  drawMap('#readMap', p.start, p.end, 0);
 }
 $('#presets').onclick = e => { const b = e.target.closest('.preset'); if (b && !S.busy) pick(+b.dataset.i); };
-[$('#rStart'), $('#rEnd')].forEach(inp => inp.addEventListener('change', () => {
-  $$('.preset').forEach(b => b.setAttribute('aria-pressed', 'false'));
-  const r = range();
-  if (r) drawMap('#readMap', r.start, r.end, 0);
-}));
 
 function range() {
   const a = parseInt($('#rStart').value, 16), b = parseInt($('#rEnd').value, 16);
@@ -331,24 +398,7 @@ function range() {
   return {start: a, end: b};
 }
 
-const CELL = 0x1000;
-function drawMap(sel, start, end, done) {
-  const f = flashMap(), m = $(sel), total = f.readEnd / CELL;
-  if (m.childElementCount !== total || m.dataset.fam !== f.prefix) {
-    m.dataset.fam = f.prefix;
-    m.innerHTML = Array.from({length: total}, (_, i) => `<i class="${i * CELL < f.bootEnd ? 'b' : f.split && i * CELL < f.split ? 'r1' : ''}"></i>`).join('');
-  }
-  const cells = m.children, upTo = start + done;
-  for (let i = 0; i < total; i++) {
-    const a = i * CELL, c = cells[i];
-    const inR = a + CELL > start && a < end;
-    c.classList.toggle('done', inR && a + CELL <= upTo);
-    c.classList.toggle('now', inR && a <= upTo && upTo < a + CELL && upTo < end && done > 0);
-    c.style.opacity = inR ? '' : '.35';
-  }
-}
-
-function meter(prefix, sel, start, end) {
+function meter(prefix) {
   const t0 = performance.now();
   let q = false, last = 0;
   return (done, total) => {
@@ -362,7 +412,6 @@ function meter(prefix, sel, start, end) {
       $(`#${prefix}Done`).textContent = `${(last / total * 100).toFixed(1)} %  ·  ${kb(last)} of ${kb(total)}`;
       $(`#${prefix}Rate`).textContent = `${Math.round(rate).toLocaleString()} B/s`;
       $(`#${prefix}Eta`).textContent = `${dur((total - last) / rate)} left`;
-      if (sel) drawMap(sel, start, end, last);
       if (S.progLine) {
         const line = `${prefix === 'r' ? 'reading' : 'writing'} ${(last / total * 100).toFixed(1)} %  ·  ${kb(last)} of ${kb(total)}  ·  ${Math.round(rate).toLocaleString()} B/s  ·  ${dur((total - last) / rate)} left`;
         S.progLine.lastChild.textContent = '  ' + line;
@@ -388,7 +437,7 @@ async function readRange(r, {asBackup = false} = {}) {
   const t0 = performance.now();
   let res;
   try {
-    res = await rk.dump(t, r.start, r.end, {progress: meter('r', '#readMap', r.start, r.end), stop: () => S.stop});
+    res = await rk.dump(t, r.start, r.end, {progress: meter('r'), stop: () => S.stop});
   } finally {
     S.progLine = null;
     $('#readProg .pbar').classList.remove('run');
@@ -616,7 +665,7 @@ function startFlash() {
     log(`flash: ${img.name} → ${img.installs}${recovery ? ' (recovery)' : ''}`, 'ok');
     let current = 'check';
     const t = new IsoTp(S.bus, S.ecm.ecu, trace);
-    const prog = meter('f', null);
+    const prog = meter('f');
     try {
       const r = await rk.flash(t, img, {recovery, log, progress: prog, step: s => {
         current = s; stage(s);
@@ -699,6 +748,6 @@ $('#blist').onclick = async e => {
 // ---------------------------------------------------------------- start
 
 renderPresets();
-drawMap('#readMap', 0, flashMap().readEnd, 0);
+liveEmpty('Identify the ECM, then press Start.');
 syncButtons();
 log('KeiFlash web ready. Connect the adapter to begin.');

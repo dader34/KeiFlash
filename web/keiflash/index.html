@@ -40,6 +40,7 @@
 
     <nav class="rail" aria-label="Sections">
       <button data-tab="ecm" aria-current="page"><span class="k"></span><span>ECM</span></button>
+      <button data-tab="live"><span class="k"></span><span>Live</span></button>
       <button data-tab="read"><span class="k"></span><span>Read</span></button>
       <button data-tab="flash"><span class="k"></span><span>Flash</span></button>
       <button data-tab="backups"><span class="k"></span><span>Backups</span></button>
@@ -82,6 +83,22 @@
         </div>
       </section>
 
+      <!-- LIVE -->
+      <section class="tab" id="tab-live" hidden>
+        <div class="head2 row">
+          <div>
+            <h2>Live data</h2>
+            <p id="liveNote">Values straight from the ECM while the engine runs. Read-only.</p>
+          </div>
+          <div class="tools">
+            <label class="tick inline"><input type="checkbox" id="liveRec" checked> Record</label>
+            <button class="px" id="btnLive">Start</button>
+            <button class="px ghost" id="btnLiveSave" hidden>Save recording</button>
+          </div>
+        </div>
+        <div class="tiles" id="tiles"></div>
+      </section>
+
       <!-- READ -->
       <section class="tab" id="tab-read" hidden>
         <div class="head2">
@@ -90,18 +107,14 @@
         </div>
         <div class="presets" id="presets"></div>
         <div class="custom">
-          <label>From <input id="rStart" value="0x000000" spellcheck="false"></label>
-          <label>To <input id="rEnd" value="0x200000" spellcheck="false"></label>
+          <label class="range" hidden>From <input id="rStart" value="0x000000" spellcheck="false"></label>
+          <label class="range" hidden>To <input id="rEnd" value="0x200000" spellcheck="false"></label>
           <button class="px" id="btnRead">Start read</button>
           <button class="px ghost" id="btnReadStop" disabled>Stop</button>
         </div>
         <div class="progress" id="readProg">
           <div class="pbar"><i></i></div>
           <div class="pstats"><span id="rDone">Idle</span><span id="rRate"></span><span id="rEta"></span></div>
-        </div>
-        <div class="mapwrap">
-          <div class="map" id="readMap" aria-label="Flash map, one cell per 4 KB"></div>
-          <div class="legend"><span><i class="lb"></i>Boot block</span><span><i class="l1"></i>Program</span><span><i class="l2"></i>Program + calibration</span><span><i class="ld"></i>Read</span></div>
         </div>
         <div class="result" id="readResult" hidden></div>
       </section>
