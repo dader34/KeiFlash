@@ -8,29 +8,51 @@ namespace KeiFlash;
 /// <summary>
 /// Asked when Read ECM is pressed: which part of the flash. Closes with the
 /// chosen range (end exclusive) and a short label for the file name, or
-/// null for cancel.
+/// null for cancel. The TL's 2 MB map by default; the Civic 1.8's 1 MB map
+/// (boot block 0x0-0x7FFF, program 0x8000 up) when opened for it.
 /// </summary>
 public partial class ReadRangeWindow : Window
 {
     public sealed record Range(uint Start, uint End, string Label);
 
-    public ReadRangeWindow()
+    private readonly bool _civic;
+    private readonly uint _end;
+
+    public ReadRangeWindow() : this(false)
+    {
+    }
+
+    public ReadRangeWindow(bool civic)
     {
         InitializeComponent();
+        _civic = civic;
+        _end = civic ? RkFamily.RnaFlashEnd : RkRead.FlashEnd;
+        if (civic)
+        {
+            FullChoice.Content = "Full ECM  ·  0x000000 – 0x0FFFFF";
+            ProgramChoice.Content = "Program and calibration  ·  0x008000 – 0x0FFFFF (Honda file's span)";
+            CalChoice.IsVisible = false;
+            BootChoice.Content = "Boot block  ·  0x000000 – 0x007FFF";
+            EndHex.Text = "100000";
+        }
     }
 
     /// <summary>A custom range as typed. Null plus the reason when it is not usable.</summary>
-    public static Range ParseCustom(string startText, string endText, out string error)
+    public static Range ParseCustom(string startText, string endText, out string error) =>
+        ParseCustom(startText, endText, RkRead.FlashEnd, out error);
+
+    /// <summary>A custom range within a flash map that ends at <paramref name="flashEnd"/>.</summary>
+    public static Range ParseCustom(string startText, string endText, uint flashEnd, out string error)
     {
         error = null;
         if (!TryHex(startText, out uint start) || !TryHex(endText, out uint end))
         {
-            error = "Enter hex addresses, for example 0 and 200000.";
+            error = string.Format("Enter hex addresses, for example 0 and {0:X}.", flashEnd);
             return null;
         }
-        if (end <= start || end > RkRead.FlashEnd)
+        if (end <= start || end > flashEnd)
         {
-            error = string.Format("The end must be above the start and at most 0x{0:X}.", RkRead.FlashEnd);
+            error = string.Format("The end must be above the start and at most 0x{0:X}.", flashEnd);
             return null;
         }
         return new Range(start, end, "custom");
@@ -48,14 +70,14 @@ public partial class ReadRangeWindow : Window
     {
         Range range;
         if (ProgramChoice.IsChecked == true)
-            range = new Range(0x20000, 0x180000, "program");
+            range = _civic ? new Range(0x8000, _end, "program") : new Range(0x20000, 0x180000, "program");
         else if (CalChoice.IsChecked == true)
-            range = new Range(0x180000, RkRead.FlashEnd, "cal");
+            range = new Range(0x180000, _end, "cal");
         else if (BootChoice.IsChecked == true)
-            range = new Range(0x0, 0x20000, "boot");
+            range = new Range(0x0, _civic ? 0x8000u : 0x20000u, "boot");
         else if (CustomChoice.IsChecked == true)
         {
-            range = ParseCustom(StartHex.Text, EndHex.Text, out string error);
+            range = ParseCustom(StartHex.Text, EndHex.Text, _end, out string error);
             if (range is null)
             {
                 ErrorText.Text = error;
@@ -63,7 +85,7 @@ public partial class ReadRangeWindow : Window
             }
         }
         else
-            range = new Range(0x0, RkRead.FlashEnd, "full");
+            range = new Range(0x0, _end, "full");
         Close(range);
     }
 

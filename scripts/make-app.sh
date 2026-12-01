@@ -2,6 +2,8 @@
 # Builds dist/KeiFlash.app: a self-contained macOS app (its own .NET
 # runtime, the CAN adapter library, the definition files, the icon).
 # Nothing needs installing on the Mac it is copied to.
+# Then installs it into /Applications (scripts/install-app.sh); set
+# NO_INSTALL=1 to only build.
 #
 #   scripts/make-app.sh [osx-arm64|osx-x64]
 set -e
@@ -39,3 +41,8 @@ rm -rf dist/publish
 # an ad-hoc signature, so macOS runs it on this Mac without complaint
 codesign --force --deep --sign - "$OUT" >/dev/null 2>&1 || echo "note: codesign failed; the app may need right-click > Open"
 echo "$OUT ($RID, $VERSION)"
+
+# a build for another architecture is for copying elsewhere, not for this Mac
+if [ -z "$NO_INSTALL" ] && [ "$RID" = "osx-$(uname -m | sed 's/x86_64/x64/')" ]; then
+    scripts/install-app.sh
+fi

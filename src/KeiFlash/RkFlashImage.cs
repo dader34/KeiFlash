@@ -62,6 +62,17 @@ public sealed class RkFlashImage
     public const int VersionOffset = 0x1D1D00 - 0x20000;
 
     /// <summary>
+    /// The Civic 1.8 (37805-RNA) constants every one of Honda's files for it
+    /// carries (A650-A680): ECM 0x11, image 0x8000+0xF8000, reflash keys
+    /// 0090 8304 3584, scramble keys 41 36 36 applied as ((e ^ k2) + k1) - k0.
+    /// </summary>
+    public static readonly byte[] RnaFirmwareKeys = { 0x41, 0x36, 0x36 };
+    public static readonly (ushort K0, ushort K1, ushort K2) RnaSecurityKeys = (0x0090, 0x8304, 0x3584);
+    public const byte RnaEcu = 0x11;
+    public const uint RnaStart = 0x8000, RnaSize = 0xF8000;
+    private const string RnaScramble = "^+-";
+
+    /// <summary>
     /// A plain image with no rewrite file around it: an app slice
     /// (0x1E0000 bytes, 0x20000 up) or a full 2 MB dump, whose boot block
     /// is dropped -- the reflash never writes below 0x20000.
@@ -79,6 +90,8 @@ public sealed class RkFlashImage
     public static RkFlashImage FromBin(string binPath)
     {
         byte[] raw = File.ReadAllBytes(binPath);
+        if (raw.Length == RnaSize)
+            return FromRnaBin(raw);
         byte[] plain;
         if (raw.Length == RkRomChecksum.AppSize)
             plain = raw;
@@ -89,6 +102,54 @@ public sealed class RkFlashImage
                 "a bin must be the app image (0x{0:X} bytes) or a full dump (0x{1:X} bytes); this one is 0x{2:X}",
                 RkRomChecksum.AppSize, RkRomChecksum.Base + RkRomChecksum.AppSize, raw.Length));
         return new RkFlashImage(plain);
+    }
+
+    /// <summary>
+    /// A bare Civic 1.8 image (0x8000-0xFFFFF). Its bytes must already sum to
+    /// zero: this layout has no checksum word KeiFlash can safely rebalance.
+    /// </summary>
+    private static RkFlashImage FromRnaBin(byte[] plain)
+    {
+        int at = IndexOf(plain, Encoding.ASCII.GetBytes("37805-RNA-"));
+        string version = at < 0 || at + 14 > plain.Length ? "" : Encoding.ASCII.GetString(plain, at, 14);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(version, "^37805-RNA-[A-Z0-9]{4}$"))
+            throw new KeiFlashException("no 37805-RNA version string in the image -- not a Civic 1.8 image");
+        if (ByteSum(plain) != 0)
+            throw new KeiFlashException(string.Format(
+                "the image's bytes sum to 0x{0:X2}; a Civic image must sum to zero -- rebuild it with the sum balanced",
+                ByteSum(plain)));
+        return new RkFlashImage(plain, version);
+    }
+
+    private static int IndexOf(byte[] hay, byte[] needle)
+    {
+        for (int i = 0; i + needle.Length <= hay.Length; i++)
+        {
+            int j = 0;
+            while (j < needle.Length && hay[i + j] == needle[j])
+                j++;
+            if (j == needle.Length)
+                return i;
+        }
+        return -1;
+    }
+
+    private RkFlashImage(byte[] plain, string rnaVersion)
+    {
+        _family = rnaVersion[..10];
+        Ecu = RnaEcu;
+        Versions = new List<string> { rnaVersion };
+        SecurityKeys = new List<(ushort, ushort, ushort)> { RnaSecurityKeys };
+        FirmwareKeys = (byte[])RnaFirmwareKeys.Clone();
+        Start = RnaStart;
+        Size = RnaSize;
+        DecodeTable = Scramble.DecoderTable(FirmwareKeys[2], FirmwareKeys[1], FirmwareKeys[0], RnaScramble);
+        EncodeTable = new byte[256];
+        for (int e = 0; e < 256; e++)
+            EncodeTable[DecodeTable[e]] = (byte)e;
+        Stock = plain;
+        Plain = plain;
+        Payload = Scramble.Translate(Plain, EncodeTable);
     }
 
     private RkFlashImage(byte[] plain)
@@ -179,6 +240,19 @@ public sealed class RkFlashImage
             RebuildPayload();
     }
 
+    /// <summary>A rewrite file for the Civic 1.8's ECM: 0x8000+0xF8000, versions 37805-RNA-….</summary>
+    public bool IsRnaLayout =>
+        Start == 0x8000 && Size == 0xF8000 && Versions is not null && Versions.Count > 0
+        && Versions.All(v => v.StartsWith("37805-RNA", StringComparison.OrdinalIgnoreCase));
+
+    private static int ByteSum(byte[] b)
+    {
+        int s = 0;
+        foreach (byte x in b)
+            s += x;
+        return s & 0xFF;
+    }
+
     /// <summary>The security keys the ECM's current version unlocks with.</summary>
     public (ushort K0, ushort K1, ushort K2)? KeysFor(string version)
     {
@@ -211,6 +285,17 @@ public sealed class RkFlashImage
     public List<string> Problems()
     {
         var bad = new List<string>();
+        if (IsRnaLayout)
+        {
+            // Civic 1.8 (37805-RNA): 0x8000-0xFFFFF, and every byte sums to zero.
+            if (Plain.Length != Size)
+                bad.Add(string.Format("the image is {0:X} bytes; the file header says {1:X}", Plain.Length, Size));
+            else if (ByteSum(Plain) != 0)
+                bad.Add(string.Format("byte checksum: the image sums to 0x{0:X2}; it must be zero", ByteSum(Plain)));
+            if (!Scramble.Translate(Payload, DecodeTable).AsSpan().SequenceEqual(Plain))
+                bad.Add("the scramble does not round-trip: the payload would not decode back to this image");
+            return bad;
+        }
         if (Start != RkRomChecksum.Base || Size != RkRomChecksum.AppSize)
             bad.Add(string.Format("the file writes 0x{0:X}+0x{1:X}; the app region is 0x{2:X}+0x{3:X}",
                 Start, Size, RkRomChecksum.Base, RkRomChecksum.AppSize));

@@ -137,13 +137,14 @@ public static class RkRead
     public static DumpResult DumpRom(IsoTp uds, uint start, uint endExclusive, Stream to,
                                      Action<long, long> progress = null,
                                      CancellationToken cancel = default,
-                                     Action<string> trace = null)
+                                     Action<string> trace = null,
+                                     uint flashEnd = FlashEnd)
     {
         if (endExclusive <= start)
             throw new ArgumentOutOfRangeException(nameof(endExclusive), "empty range");
-        if (endExclusive > FlashEnd)
+        if (endExclusive > flashEnd)
             throw new ArgumentOutOfRangeException(nameof(endExclusive),
-                "the flash map ends at 0x1FFFFF");
+                string.Format("the flash map ends at 0x{0:X}", flashEnd - 1));
 
         long total = endExclusive - start;
         long done = 0;

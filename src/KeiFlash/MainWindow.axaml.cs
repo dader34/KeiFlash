@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private string _flashPath;
     private CancellationTokenSource _flashCts;
     private byte[] _knownApp;                            // the app image this session last read or wrote; null = unknown
+    private string _knownVin;                            // the ECM (by VIN) that image belongs to
     private RkFastPatch _fastPatch;                      // the patch that fits the armed image, if any
     private readonly List<RkFastPatch> _fastPatches = new();   // defs/*fastpatch*.json, one per program version
     private bool _fastPatchLooked;
@@ -43,10 +44,11 @@ public partial class MainWindow : Window
         };
         RefreshPorts();
         ColourStatus();
+        InitTabs();
     }
 
-    private static readonly IBrush Disconnected = new SolidColorBrush(Color.Parse("#E5484D"));
-    private static readonly IBrush Connected = new SolidColorBrush(Color.Parse("#30A46C"));
+    private static readonly IBrush Disconnected = new SolidColorBrush(Color.Parse("#D6334F"));
+    private static readonly IBrush Connected = new SolidColorBrush(Color.Parse("#4C9A66"));
 
     private void ColourStatus()
     {
@@ -233,7 +235,7 @@ public partial class MainWindow : Window
 
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (LogsList is not null && ReferenceEquals(e.Source, Tabs) && Tabs.SelectedIndex == 1)
+        if (LogsList is not null && ReferenceEquals(e.Source, Tabs) && Tabs.SelectedIndex == 4)
             RefreshLogs();
     }
 
@@ -281,7 +283,7 @@ public partial class MainWindow : Window
             Text = fileName,
             FontFamily = LogBox.FontFamily,
             TextDecorations = TextDecorations.Underline,
-            Foreground = new SolidColorBrush(Color.Parse("#4DA3FF")),
+            Foreground = new SolidColorBrush(Color.Parse("#FF9CC4")),
             Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
         };
         ToolTip.SetTip(link, "Open " + fileName);
@@ -326,6 +328,9 @@ public partial class MainWindow : Window
 
     private void OnConnect(object sender, RoutedEventArgs e)
     {
+        StopLive();
+        _knownApp = null;                            // a different ECM may be on the cable now
+        _knownVin = null;
         if (_link is not null)
         {
             _link.Dispose();
@@ -454,14 +459,21 @@ public partial class MainWindow : Window
             {
                 IdentifyButton.IsEnabled = true;
                 // nothing to read in recovery mode: the boot block has no read service
-                DumpButton.IsEnabled = _ecu != null && !_recovery;
-                FlashButton.IsEnabled = _ecu != null;
+                // Read, flash and the security check are the TL 3.7's procedures. In
+                // recovery the boot block reports its own version, which is the TL's.
+                RkFamily fam = RkFamily.Of(_ecuVersion);
+                bool full = _recovery || fam?.Full != false;
+                DumpButton.IsEnabled = _ecu != null && !_recovery && (full || fam?.Reads == true);
+                FlashButton.IsEnabled = _ecu != null && (full || fam.StockFlash);
                 FlashButton.Content = _recovery ? "Recover…" : "Flash ECM…";
-                SecurityButton.IsEnabled = _ecu != null && !_recovery;
+                SecurityButton.IsEnabled = _ecu != null && !_recovery && full;
             });
             ShowFastOptions();
         }
     }
+
+    /// <summary>A stock-only family's file was confirmed although it does not list the ECM's version.</summary>
+    private bool _stockOnlyRecovery;
 
     /// <summary>The last Identify found the boot block answering instead of a program.</summary>
     private volatile bool _recovery;
@@ -542,6 +554,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async void OnDump(object sender, RoutedEventArgs e)
     {
+        StopLive();
         if (_dumpCts is not null)                    // a dump is running: this click stops it
         {
             _dumpCts.Cancel();
@@ -552,6 +565,11 @@ public partial class MainWindow : Window
 
         var preset = _presetRead;
         _presetRead = null;
+        // The Civic 1.8 reads with its own level-41 key and its 1 MB map; everything else is the TL's procedure.
+        RkFamily readFamily = RkFamily.Of(_ecuVersion);
+        bool civic = !_recovery && readFamily is { Full: false, Reads: true };
+        RkSecurity.Level41 readKeys = civic ? readFamily.ReadKeys : RkSecurity.Rk2Level41;
+        uint readEnd = civic ? readFamily.ReadEnd : RkRead.FlashEnd;
         ReadRangeWindow.Range range;
         string path;
         if (preset is not null)
@@ -561,12 +579,13 @@ public partial class MainWindow : Window
         else
         {
             // Asked at the click: which part of the flash to read.
-            range = await new ReadRangeWindow().ShowDialog<ReadRangeWindow.Range>(this);
+            range = await new ReadRangeWindow(civic).ShowDialog<ReadRangeWindow.Range>(this);
             if (range is null)
                 return;
             if (_dumpCts is not null || _link is null)   // things changed while the question was up
                 return;
-            string suggested = string.Format("rk2-{0}-{1:yyyyMMdd-HHmmss}.bin", range.Label, DateTime.Now);
+            string suggested = string.Format("{0}-{1}-{2:yyyyMMdd-HHmmss}.bin",
+                civic ? "civic-rna" : "rk2", range.Label, DateTime.Now);
             IStorageFile file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Save the read",
@@ -588,7 +607,7 @@ public partial class MainWindow : Window
         // The two options are only on screen for an ECM known to have the
         // fast patch. Hidden, the fast paths are still tried (their own
         // probes decide), and 1 Mbit/s is never used.
-        bool wantFast = !FastBox.IsVisible || FastBox.IsChecked == true;
+        bool wantFast = !civic && (!FastBox.IsVisible || FastBox.IsChecked == true);
         bool wantHigh = RateBox.IsVisible && RateBox.IsChecked == true;
         _dumpCts = new CancellationTokenSource();
         DumpProgressRow.IsVisible = true;
@@ -637,7 +656,7 @@ public partial class MainWindow : Window
                 // since the UI's Unlock click (session timeout between clicks), and
                 // a repeat unlock is cheap and harmless (zero-seed = already granted).
                 RkSecurity.EnterSession(uds);
-                RkSecurity.Unlock41(uds);
+                RkSecurity.Unlock41(uds, readKeys);
                 // An image with the fast-read annex answers packed reads: one
                 // reply carries about 2 KB of stream instead of 4 bytes. A stock
                 // image refuses the probe and gets the ordinary walk.
@@ -666,7 +685,8 @@ public partial class MainWindow : Window
                     });
                 };
                 if (!fast)
-                    return RkRead.DumpRom(uds, start, end, fs, trace: Said, progress: report, cancel: _dumpCts.Token);
+                    return RkRead.DumpRom(uds, start, end, fs, trace: Said, progress: report, cancel: _dumpCts.Token,
+                        flashEnd: readEnd);
                 // Bench only: the app retimes its CAN controller for the dump
                 // and is put back afterwards, whatever happens in between.
                 bool high = wantHigh && RkFastRate.SwitchApp(uds, _link, RkFastRate.High, Said);
@@ -692,12 +712,13 @@ public partial class MainWindow : Window
                 }
             });
             sw.Stop();
-            if (start <= RkRomChecksum.Base && end == RkRead.FlashEnd)
+            if (!civic && start <= RkRomChecksum.Base && end == RkRead.FlashEnd)
             {
                 // A dump that covers the whole app is what a later fast write
                 // compares against.
                 byte[] all = File.ReadAllBytes(path);
                 _knownApp = all[(int)(RkRomChecksum.Base - start)..];
+                _knownVin = _vin;
                 // The first read of an ECM that covers its program is kept
                 // as its backup; a flash is not started without one.
                 try
@@ -770,6 +791,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async void OnFlash(object sender, RoutedEventArgs e)
     {
+        StopLive();
         if (_flashCts is not null)                   // a flash is running: this click stops it
         {
             _flashCts.Cancel();
@@ -783,7 +805,12 @@ public partial class MainWindow : Window
             // In recovery mode the installed stock programs for this ECM are
             // offered first; "Other file" falls through to the file picker.
             string stockPath = null;
-            if (!_recovery && RkBackup.For(ecu, _vin) is null)
+            // A family KeiFlash can only flash with Honda's own files (the Civic 1.8) cannot
+            // be read, so there is no backup to make or offer: the stock file is the way back.
+            RkFamily family = _recovery ? null : RkFamily.Of(_ecuVersion);
+            bool stockOnly = family is not null && !family.Full && family.StockFlash;
+            _stockOnlyRecovery = false;
+            if (!_recovery && !stockOnly && RkBackup.For(ecu, _vin) is null)
             {
                 // No flash without a backup of what the ECM holds now.
                 int answer = await ChoiceWindow.Ask(this, "Backup required",
@@ -800,7 +827,7 @@ public partial class MainWindow : Window
                 OnDump(this, null);
                 return;
             }
-            if (!_recovery)
+            if (!_recovery && !stockOnly)
             {
                 // What to write: a backup of this ECM, a stock program, or a file of the user's own.
                 var backups = RkBackup.AllFor(ecu, _vin);
@@ -929,7 +956,45 @@ public partial class MainWindow : Window
                     Path.GetFileName(path), image.Ecu, ecu));
                 return;
             }
-            if (!_recovery && _ecuVersion != null && image.KeysFor(_ecuVersion) is null)
+            if (stockOnly)
+            {
+                // This family's layout only: Honda's own files, or a Civic image whose bytes sum to zero.
+                if (!image.IsRnaLayout || image.Ecu != ecu)
+                {
+                    Log(string.Format("file refused: not a {0} image (a Honda rewrite file for it, or its 0xF8000-byte bin)",
+                        family.Name));
+                    return;
+                }
+                if (image.FromBareBin || image.Modified)
+                {
+                    // Not Honda's file as shipped: say so, since this ECM cannot be read back first.
+                    int go = await ChoiceWindow.Ask(this, "Modified program",
+                        "Flash a modified program?",
+                        string.Format("{0} is not one of Honda's own files: it installs a changed {1}.\n\n"
+                            + "No backup is made first: use Read ECM beforehand if you want this ECM's own copy. "
+                            + "Honda's stock rewrite file is the way back if the result is not what you want.",
+                            Path.GetFileName(path), image.Versions[image.Versions.Count - 1]),
+                        "Cancel", "Flash it");
+                    if (go != 1)
+                        return;
+                }
+                if (image.KeysFor(_ecuVersion) is null)
+                {
+                    // The version is not one this file updates. After a flash that stopped part-way the ECM
+                    // answers with its boot block's version, which no file lists: then the file is still right.
+                    int go = await ChoiceWindow.Ask(this, "Version not listed",
+                        "This file does not list the ECM's current version",
+                        string.Format("The ECM reports {0}; {1} updates {2}.\n\nThat is expected only if an "
+                            + "earlier flash of this ECM stopped part-way. Otherwise pick a file that lists {0}.",
+                            _ecuVersion.Trim('\0', ' ', '.'), Path.GetFileName(path),
+                            string.Join(", ", image.Versions.Take(image.Versions.Count - 1))),
+                        "Cancel", "Flash anyway");
+                    if (go != 1)
+                        return;
+                    _stockOnlyRecovery = true;
+                }
+            }
+            else if (!_recovery && _ecuVersion != null && image.KeysFor(_ecuVersion) is null)
             {
                 Log(string.Format("file refused: {0} is not for this ECM ({1})",
                     Path.GetFileName(path), _ecuVersion.Trim('\0', ' ', '.')));
@@ -957,9 +1022,21 @@ public partial class MainWindow : Window
                 }
             }
             // one patch file per program version: the one for this image, if any
-            _fastPatch = RkFastPatch.For(_fastPatches, image.Plain, out string noPatch);
+            string noPatch = null;
+            _fastPatch = stockOnly ? null : RkFastPatch.For(_fastPatches, image.Plain, out noPatch);
             PatchBox.IsChecked = false;
             PatchBox.IsVisible = _fastPatch is not null && !_fastPatch.IsInstalled(image.Plain);
+            // The monitors switched off on the Codes tab, less those this image already has off.
+            List<ushort> already = stockOnly ? new List<ushort>() : RkDtcOff.OffIn(image.Plain);
+            _dtcWanted = stockOnly ? new List<ushort>() : MonitorsWantedOff().Where(c => !already.Contains(c)).ToList();
+            bool canOff = _dtcWanted.Count > 0 && RkDtcOff.IsSupported(image.Plain, _dtcWanted);
+            DtcBox.Content = "Switch off " + string.Join(", ", _dtcWanted.Select(RkDtcOff.Name)) + " (chosen on the Codes tab)";
+            DtcBox.IsChecked = canOff;
+            DtcBox.IsVisible = canOff;
+            if (already.Count > 0)
+                Log("this image has these monitors off: " + string.Join(", ", already.Select(RkDtcOff.Name)));
+            if (_dtcWanted.Count > 0 && !canOff)
+                Log("the monitors chosen on the Codes tab were not found in this program; they stay on");
             if (_fastPatch is not null && _fastPatch.IsInstalled(image.Plain))
                 Log("this image carries the fast read/write patch");
             else if (_fastPatch is null && noPatch is not null)
@@ -971,7 +1048,8 @@ public partial class MainWindow : Window
         }
 
         // Second click: confirmed.
-        bool recovery = _recovery;                   // the boot block's version is in no file's list
+        bool recovery = _recovery || _stockOnlyRecovery;   // the boot block's version is in no file's list
+        bool stockOnlyFlash = !_recovery && RkFamily.Of(_ecuVersion) is { Full: false, StockFlash: true };
         RkFlashImage armed = _flashImage;
         string armedPath = _flashPath;
         _flashImage = null;                          // the arm is spent; re-pick for the next flash
@@ -979,12 +1057,31 @@ public partial class MainWindow : Window
         // The two options are only on screen for an ECM known to have the
         // fast patch. Hidden, the fast paths are still tried (their own
         // probes decide), and 1 Mbit/s is never used.
-        bool wantFast = !FastBox.IsVisible || FastBox.IsChecked == true;
+        bool wantFast = !stockOnlyFlash && (!FastBox.IsVisible || FastBox.IsChecked == true);
         bool wantHigh = RateBox.IsVisible && RateBox.IsChecked == true;
         bool addPatch = PatchBox.IsVisible && PatchBox.IsChecked == true;
         PatchBox.IsVisible = false;
-        byte[] known = _knownApp;
+        bool dtcOff = DtcBox.IsVisible && DtcBox.IsChecked == true;
+        DtcBox.IsVisible = false;
+        // What this session knows the ECM to hold is only good for the ECM it
+        // was learned from. A fast write sends only the blocks that differ
+        // from it, so a stale image here writes an incomplete program.
+        byte[] known = KnownImage.For(_knownApp, _knownVin, _vin);
         _knownApp = null;                            // unknown again until this write is verified
+        if (dtcOff)
+        {
+            try
+            {
+                armed.ReplacePlain(RkDtcOff.Apply(armed.Plain, _dtcWanted));
+                Log("monitors switched off in the image: " + string.Join(", ", _dtcWanted.Select(RkDtcOff.Name)) + " (checksums rebalanced)");
+            }
+            catch (Exception ex)
+            {
+                Log("flash not started: " + ex.Message);
+                ResetFlashArm();
+                return;
+            }
+        }
         if (addPatch)
         {
             try
@@ -1081,6 +1178,11 @@ public partial class MainWindow : Window
                     {
                         Both("fast write not available (" + ex.Message + ") -- using the ordinary flash");
                     }
+                    if (entered && known is not null && !KnownImage.Matches(known, version))
+                    {
+                        Both("the ECM reports " + version + ", not the program this session last saw on it -- writing every block");
+                        known = null;
+                    }
                     if (entered)
                     {
                         RkFastWrite.Result r = RkFastWrite.Flash(uds, armed, known, Both, (done, total) =>
@@ -1117,6 +1219,7 @@ public partial class MainWindow : Window
             // Honda's tool ends the same way: ignition off, on again within
             // 60 s, then the version is asked once a second until it answers.
             _knownApp = armed.Plain;
+            _knownVin = _vin;
             // The kernel is asked to restart; if it does not take the
             // request, the ignition has to be cycled as after Honda's tool.
             bool restarting = await Task.Run(() =>
@@ -1196,6 +1299,7 @@ public partial class MainWindow : Window
         Dispatcher.UIThread.Post(() =>
         {
             PatchBox.IsVisible = false;
+            DtcBox.IsVisible = false;
             FlashButton.Content = _recovery ? "Recover…" : "Flash ECM…";
             FlashFileText.Text = "";
             FlashHintText.Text = "";

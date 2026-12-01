@@ -1,8 +1,8 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="KeiFlash.MainWindow"
-        Width="680" Height="460"
-        MinWidth="520" MinHeight="380"
+        Width="860" Height="580"
+        MinWidth="640" MinHeight="440"
         Icon="avares://KeiFlash/Assets/keiflash.png"
         Title="KeiFlash">
 
@@ -11,7 +11,7 @@
       <TabItem Header="Flasher" FontSize="15">
         <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
           <!-- adapter -->
-          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="0,0,0,8">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,8">
             <ComboBox Grid.Column="0" x:Name="PortBox" MinWidth="220"
                       PlaceholderText="Select a CAN adapter"
                       HorizontalAlignment="Stretch" />
@@ -21,8 +21,6 @@
                     Content="Connect" Click="OnConnect" />
             <Button Grid.Column="3" x:Name="IdentifyButton" Margin="8,0,0,0"
                     Content="Identify" Click="OnIdentify" IsEnabled="False" />
-            <Button Grid.Column="4" x:Name="TuneButton" Margin="8,0,0,0"
-                    Content="Tune…" Click="OnTune" />
           </Grid>
 
           <!-- the two things done to an ECM, side by side -->
@@ -44,6 +42,8 @@
                        IsVisible="{Binding $self.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <CheckBox x:Name="PatchBox" IsVisible="False" Margin="0,-4,0,8"
                       Content="Add fast read/write to this image" />
+            <CheckBox x:Name="DtcBox" IsVisible="False" Margin="0,-4,0,8"
+                      ToolTip.Tip="The monitors switched off on the Codes tab. For off-road use: switching emissions monitors off is not road legal in many places." />
           </StackPanel>
 
           <Grid Grid.Row="4" ColumnDefinitions="*,Auto" Margin="0,0,0,8"
@@ -64,6 +64,57 @@
                                    FontFamily="JetBrains Mono, Menlo, monospace" />
             </ScrollViewer>
           </Border>
+        </Grid>
+      </TabItem>
+
+      <!-- what can be tuned: each section says whether it works, is located, or is still to do.
+           Hidden for now; remove IsVisible to bring it back. -->
+      <TabItem Header="Tune" FontSize="15" IsVisible="False">
+        <Grid ColumnDefinitions="230,*">
+          <ListBox Grid.Column="0" x:Name="TuneList" Margin="0,0,12,0" SelectionChanged="OnTuneSection" />
+          <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="10">
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <TextBlock x:Name="TuneTitle" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Bottom" />
+                <TextBlock x:Name="TuneStatus" FontSize="12" VerticalAlignment="Bottom" Margin="0,0,0,3" />
+              </StackPanel>
+              <TextBlock x:Name="TuneBlurb" TextWrapping="Wrap" Opacity="0.75" MaxWidth="620" HorizontalAlignment="Left" />
+              <Border x:Name="TuneRowsBorder" BorderThickness="1" CornerRadius="4" MaxWidth="620" HorizontalAlignment="Left"
+                      BorderBrush="{DynamicResource TextControlBorderBrush}">
+                <StackPanel x:Name="TuneRows" MinWidth="420" />
+              </Border>
+              <Button x:Name="TuneButton" Content="Open table editor…" Click="OnTune" />
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </TabItem>
+
+      <!-- live values read from the ECM, optionally recorded to a file -->
+      <TabItem Header="Live" FontSize="15">
+        <Grid RowDefinitions="Auto,*">
+          <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <Button x:Name="LiveButton" Content="Start" Click="OnLiveToggle" />
+            <CheckBox x:Name="LiveRecordBox" Content="Record to a file" IsChecked="True" />
+            <Button Content="Show recordings" Click="OnLiveFolder" />
+            <TextBlock x:Name="LiveNote" VerticalAlignment="Center" Opacity="0.7" FontSize="12"
+                       Text="Connect and identify an ECM, then press Start." TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <WrapPanel x:Name="LivePanel" />
+          </ScrollViewer>
+        </Grid>
+      </TabItem>
+
+      <!-- trouble codes: read and clear -->
+      <TabItem Header="Codes" FontSize="15">
+        <Grid RowDefinitions="Auto,*">
+          <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <Button x:Name="CodesReadButton" Content="Read codes" Click="OnCodesRead" />
+            <Button x:Name="CodesClearButton" Content="Clear codes…" Click="OnCodesClear" />
+          </StackPanel>
+          <TextBox Grid.Row="1" x:Name="CodesView" IsReadOnly="True" AcceptsReturn="True"
+                   FontFamily="JetBrains Mono, Menlo, monospace" FontSize="13"
+                   PlaceholderText="Read codes to list them here" VerticalAlignment="Stretch" />
         </Grid>
       </TabItem>
 

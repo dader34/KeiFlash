@@ -39,16 +39,28 @@ public static class RkSecurity
     /// Known answer, run against the A960 and H550 routines: seed
     /// 0x12345678 -> key 0xF2F142F5.
     /// </summary>
-    public static uint Key41(uint seed)
+    public static uint Key41(uint seed) => Key41(seed, Rk2Level41);
+
+    /// <summary>The per-family constants of the level-41 verifier.</summary>
+    public sealed record Level41(uint K1, uint K2, int Rot1, int Rot2, uint Adder, byte Alg);
+
+    /// <summary>TL 3.7 / 3.5 (37805-RK2, -RK1).</summary>
+    public static readonly Level41 Rk2Level41 = new(K1, K2, Rot1, Rot2, FinalAdder, Alg41);
+
+    /// <summary>Civic 1.8 (37805-RNA, A650-A680): table at 0xE45E in A680, bench-proven.</summary>
+    public static readonly Level41 RnaLevel41 = new(0xAE0D23FF, 0x406558B3, 2, 0, 0, 0x01);
+
+    /// <summary>key = (rol32(s + K1, n1) ^ ror32(s + K2, n2) ^ (s.hi * s.lo)) + adder.</summary>
+    public static uint Key41(uint seed, Level41 p)
     {
-        uint a = Rol(seed + K1, Rot1);
-        uint b = Ror(seed + K2, Rot2);
+        uint a = Rol(seed + p.K1, p.Rot1);
+        uint b = Ror(seed + p.K2, p.Rot2);
         uint c = (seed >> 16) * (seed & 0xFFFF);
-        return (a ^ b ^ c) + FinalAdder;
+        return (a ^ b ^ c) + p.Adder;
     }
 
-    private static uint Rol(uint x, int n) => (x << n) | (x >> (32 - n));
-    private static uint Ror(uint x, int n) => (x >> n) | (x << (32 - n));
+    private static uint Rol(uint x, int n) => n == 0 ? x : (x << n) | (x >> (32 - n));
+    private static uint Ror(uint x, int n) => n == 0 ? x : (x >> n) | (x << (32 - n));
 
     /// <summary>Extended diagnostic session (10 03) -- the 27/23 services live there.</summary>
     public static void EnterSession(IsoTp uds, byte session = 0x03, int timeoutMs = 1500)
@@ -86,18 +98,21 @@ public static class RkSecurity
     }
 
     /// <summary>The whole handshake: seed, key, done. Returns the seed for the log.</summary>
-    public static uint Unlock41(IsoTp uds, int timeoutMs = 1500)
+    public static uint Unlock41(IsoTp uds, int timeoutMs = 1500) => Unlock41(uds, Rk2Level41, timeoutMs);
+
+    /// <summary>The handshake with one family's constants.</summary>
+    public static uint Unlock41(IsoTp uds, Level41 p, int timeoutMs = 1500)
     {
         var (seed, alg) = RequestSeed41(uds, timeoutMs);
         // An already-unlocked ECM answers 27 41 with a zero seed (and alg 0):
         // security access is granted, there is no new seed to key. Not an error.
         if (seed == 0)
             return 0;
-        if (alg != Alg41)
+        if (alg != p.Alg)
             throw new KeiFlashException(string.Format(
                 "the ECM named algorithm {0:X2}, expected {1:X2} -- a new key family; stop and decode it",
-                alg, Alg41));
-        SendKey42(uds, Key41(seed), alg, timeoutMs);
+                alg, p.Alg));
+        SendKey42(uds, Key41(seed, p), alg, timeoutMs);
         return seed;
     }
 

@@ -43,6 +43,11 @@
     <Compile Include="..\..\src\KeiFlash\RkFastRate.cs" Link="RkFastRate.cs" />
     <Compile Include="..\..\src\KeiFlash\RkStockLibrary.cs" Link="RkStockLibrary.cs" />
     <Compile Include="..\..\src\KeiFlash\RkBackup.cs" Link="RkBackup.cs" />
+    <Compile Include="..\..\src\KeiFlash\RkDtcOff.cs" Link="RkDtcOff.cs" />
+    <Compile Include="..\..\src\KeiFlash\RkObd.cs" Link="RkObd.cs" />
+    <Compile Include="..\..\src\KeiFlash\RkDataList.cs" Link="RkDataList.cs" />
+    <Compile Include="..\..\src\KeiFlash\RkFamily.cs" Link="RkFamily.cs" />
+    <Compile Include="..\..\src\KeiFlash\KnownImage.cs" Link="KnownImage.cs" />
   </ItemGroup>
 
 </Project>
