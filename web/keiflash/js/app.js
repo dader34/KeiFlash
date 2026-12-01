@@ -302,11 +302,46 @@ function liveEmpty(text) {
   $('#tiles').innerHTML = `<div class="none"><b>${icon('live')}</b>${esc(text)}</div>`;
 }
 
-function liveTiles(columns) {
-  const order = [...columns].sort((a, b) => (BIG.includes(b.key) - BIG.includes(a.key)) || (BIG.indexOf(a.key) - BIG.indexOf(b.key)));
-  $('#tiles').innerHTML = order.map(c => `<div class="tile${BIG.includes(c.key) ? ' big' : ''}" data-k="${c.key}">
-    <span>${esc(c.label)}</span><b>—</b><i>${esc(c.unit)}</i></div>`).join('');
+// Speed and temperature units: imperial unless the user picked metric (click the tile)
+const UNITS = (() => { try { return {speed: 'mph', temp: 'F', ...JSON.parse(localStorage.getItem('kf-units') || '{}')}; } catch (e) { return {speed: 'mph', temp: 'F'}; } })();
+const kind = c => c.unit === 'km/h' ? 'speed' : c.unit === '°C' ? 'temp' : null;
+
+/** A value in the chosen units: [text, unit]. */
+function inUnits(c, x) {
+  const k = kind(c);
+  if (k === 'speed' && UNITS.speed === 'mph') return [x == null ? '—' : (x * 0.621371).toFixed(c.dp), 'mph'];
+  if (k === 'temp' && UNITS.temp === 'F') return [x == null ? '—' : (x * 9 / 5 + 32).toFixed(c.dp), '°F'];
+  return [live.show(c, x), c.unit];
 }
+
+function liveTiles(columns) {
+  S.liveCols = columns;
+  const order = [...columns].sort((a, b) => (BIG.includes(b.key) - BIG.includes(a.key)) || (BIG.indexOf(a.key) - BIG.indexOf(b.key)));
+  $('#tiles').innerHTML = order.map(c => `<div class="tile${BIG.includes(c.key) ? ' big' : ''}${kind(c) ? ' unit' : ''}" data-k="${c.key}"${kind(c) ? ' title="Click to switch units"' : ''}>
+    <span>${esc(c.label)}</span><b>—</b><i>${esc(inUnits(c, null)[1])}</i></div>`).join('');
+  liveShow();
+}
+
+/** Writes the latest values into the tiles. */
+function liveShow() {
+  for (const c of S.liveCols || []) {
+    const el = $(`.tile[data-k="${c.key}"]`);
+    if (!el) continue;
+    const [v, u] = inUnits(c, (S.liveLast || {})[c.key]);
+    el.querySelector('b').textContent = v;
+    el.querySelector('i').textContent = u;
+  }
+}
+
+$('#tiles').onclick = e => {
+  const t = e.target.closest('.tile.unit');
+  const c = t && (S.liveCols || []).find(x => x.key === t.dataset.k);
+  if (!c) return;
+  const k = kind(c);
+  UNITS[k] = k === 'speed' ? (UNITS.speed === 'mph' ? 'kmh' : 'mph') : (UNITS.temp === 'F' ? 'C' : 'F');
+  try { localStorage.setItem('kf-units', JSON.stringify(UNITS)); } catch (err) { /* private window */ }
+  liveShow();
+};
 
 $('#btnLive').onclick = () => {
   if (S.busy === 'live') { S.liveStop = true; $('#btnLive').textContent = 'Stopping…'; return; }
@@ -314,6 +349,7 @@ $('#btnLive').onclick = () => {
   const record = $('#liveRec').checked;
   S.liveStop = false;
   S.liveRows = [];
+  S.liveLast = {};
   $('#btnLiveSave').hidden = true;
   quietly(run('live', 'live', async () => {
     $('#btnLive').textContent = 'Stop';
@@ -334,10 +370,8 @@ $('#btnLive').onclick = () => {
           q = true;
           requestAnimationFrame(() => {
             q = false;
-            for (const c of cols) {
-              const el = $(`.tile[data-k="${c.key}"] b`);
-              if (el) el.textContent = live.show(c, last[c.key]);
-            }
+            S.liveLast = last;
+            liveShow();
             const m = Math.floor(secs / 60), s2 = String(Math.floor(secs % 60)).padStart(2, '0');
             $('#liveNote').textContent = `${source} · ${record ? `recording, ${S.liveRows.length.toLocaleString()} rows` : 'not recording'} · ${m}:${s2}`;
           });
@@ -492,15 +526,15 @@ const flashMap = () => S.ecm?.fam?.readEnd ? S.ecm.fam : rk.FAMILIES[0];
 function presets() {
   const f = flashMap(), end = f.readEnd;
   return [
-    {name: 'Boot block', start: 0, end: f.bootEnd, sub: 'The pre-loader, in no rewrite file'},
-    {name: 'Program + calibration', start: f.bootEnd, end, sub: 'What a rewrite file covers'},
-    {name: 'Whole ECM', start: 0, end, sub: 'Kept as this ECM\'s backup'},
-    {name: 'Custom', custom: true, sub: 'Any range you type in'},
+    {name: 'Boot block', start: 0, end: f.bootEnd},
+    {name: 'Program + calibration', start: f.bootEnd, end},
+    {name: 'Whole ECM', start: 0, end},
+    {name: 'Custom', custom: true},
   ];
 }
 function renderPresets() {
   $('#presets').innerHTML = presets().map((p, i) => `<button class="preset" data-i="${i}" aria-pressed="${i === S.preset}">
-    <b>${esc(p.name)}</b><span>${esc(p.sub)}</span>${p.custom ? '<span>From and To appear below</span>' : `<span>${kb(p.end - p.start)} · about ${dur((p.end - p.start) / 3900)}</span>`}</button>`).join('');
+    <b>${esc(p.name)}</b>${p.custom ? '<span>Your own range</span>' : `<span>${kb(p.end - p.start)} · about ${dur((p.end - p.start) / 3900)}</span>`}</button>`).join('');
   pick(S.preset);
 }
 function pick(i) {
