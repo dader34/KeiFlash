@@ -1,8 +1,17 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="KeiFlash.App"
-             RequestedThemeVariant="Dark">
+             RequestedThemeVariant="Light">
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#EF5B9C" RegionColor="#FFF7FA"
+                               BaseHigh="#3A1428" BaseMediumHigh="#5E2A43" BaseMedium="#86506B"
+                               BaseMediumLow="#B48AA0" BaseLow="#F1CADB"
+                               ChromeLow="#FFF0F6" ChromeMediumLow="#FFE7F0" ChromeMedium="#FDE0EC" ChromeHigh="#F1CADB"
+                               ChromeAltLow="#3A1428" ListLow="#FFE1ED" ListMedium="#FFD3E4" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <StyleInclude Source="avares://KeiFlash/Theme.axaml" />
   </Application.Styles>
 </Application>

@@ -6,3 +6,6 @@ dist/
 
 # notes and docs stay local
 *.md
+
+# wrangler state
+.wrangler/

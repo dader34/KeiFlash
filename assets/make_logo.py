@@ -1,58 +1,109 @@
 #!/usr/bin/env python3
-"""Writes keiflash.svg: an italic KF monogram on a dark tile. The letters are
-defined upright and sheared here, so the file has no transforms and renders
-the same everywhere.   python3 assets/make_logo.py"""
-import math, os, re
+"""Writes the KeiFlash logo: a pixel-art K on a sakura-red seal, with a blossom
+breaking the frame. Same drawing as the web app's js/logo.js.
+Outputs keiflash.svg, keiflash-256.png, keiflash-512.png and keiflash.icns.
 
-SHEAR = math.tan(math.radians(14))
-BASE = 734                      # baseline of the letters
-# K, drawn from x 196, then F from x 584: straight strokes only, so the shear keeps them crisp
-K = "M196 290 H300 V462 L424 290 H548 L398 492 L560 734 H438 L330 566 L300 606 V734 H196 Z"
-F = "M584 290 H924 V386 H688 V464 H868 V556 H688 V734 H584 Z"
-BAR_R = "M196 776 H690 V810 H196 Z"
-BAR_W = "M714 776 H948 V810 H714 Z"
+    python3 assets/make_logo.py
+"""
+import math, os, shutil, subprocess, tempfile
+from PIL import Image
 
-
-def absolute(d):
-    """H/V/L/M/Q/Z path -> list of (cmd, points) with every point explicit."""
-    out, x, y = [], 0.0, 0.0
-    for cmd, args in re.findall(r'([MLHVQZ])([^MLHVQZ]*)', d):
-        n = [float(v) for v in args.split()]
-        if cmd == 'H':
-            x = n[0]; out.append(('L', [(x, y)]))
-        elif cmd == 'V':
-            y = n[0]; out.append(('L', [(x, y)]))
-        elif cmd in 'ML':
-            x, y = n; out.append((cmd, [(x, y)]))
-        elif cmd == 'Q':
-            out.append(('Q', [(n[0], n[1]), (n[2], n[3])])); x, y = n[2], n[3]
-        else:
-            out.append(('Z', []))
-    return out
+HERE = os.path.dirname(os.path.abspath(__file__))
+C = dict(shadow='#6e1a41', seal='#d23c7c', dark='#a72a5f', light='#ea6a9f', frame='#fff4f8',
+         k='#fff9fb', kShade='#f7c7da', petal='#ffe3ee', petalShade='#ffb3cf', heart='#e8457f')
+N = 24
 
 
-def sheared(d, dx):
-    parts = []
-    for cmd, pts in absolute(d):
-        parts.append(cmd + ' '.join('%.1f %.1f' % (px + (BASE - py) * SHEAR + dx, py) for px, py in pts))
-    return ' '.join(parts)
+def draw():
+    g = {}
+
+    def put(x, y, c):
+        if 0 <= x < N + 2 and 0 <= y < N + 2:
+            g[(x, y)] = c
+
+    def corner(x, y, a, b):
+        return x < a + 2 and y < b + 2 and x + y < a + b + 2
+
+    def seal(x, y):
+        return (1 <= x <= 22 and 1 <= y <= 22 and not corner(x, y, 1, 1) and not corner(23 - x, y, 1, 1)
+                and not corner(x, 23 - y, 1, 1) and not corner(23 - x, 23 - y, 1, 1))
+
+    for y in range(N):
+        for x in range(N):
+            if seal(x, y):
+                put(x + 1, y + 1, C['shadow'])
+    for y in range(N):
+        for x in range(N):
+            if not seal(x, y):
+                continue
+            edge_b, edge_r, edge_t = not seal(x, y + 1), not seal(x + 1, y), not seal(x, y - 1)
+            put(x, y, C['dark'] if edge_b or edge_r else C['light'] if edge_t else C['seal'])
+    for i in range(4, 20):
+        put(i, 3, C['frame']); put(i, 20, C['frame']); put(3, i, C['frame']); put(20, i, C['frame'])
+    for x, y in ((3, 3), (20, 3), (3, 20), (20, 20)):
+        put(x, y, C['seal'])
+
+    def k(x, y):
+        put(x, y, C['k'])
+        if g.get((x + 1, y + 1)) != C['k']:
+            put(x + 1, y + 1, C['kShade'])
+
+    for y in range(6, 18):
+        for x in range(7, 10):
+            put(x, y, C['k'])
+    for y in range(7, 19):
+        put(10, y, C['kShade'])
+    for t in range(7):
+        for w in range(3):
+            k(10 + t + w, 12 - t)
+    for t in range(6):
+        for w in range(3):
+            k(11 + t + w, 12 + t)
+    for y in range(6, 18):
+        for x in range(7, 10):
+            put(x, y, C['k'])
+
+    bx, by, R, bloom = 20, 4, 4.7, {}
+    for y in range(-6, 7):
+        for x in range(-6, 7):
+            r, a = math.hypot(x, y), math.atan2(y, x) + math.pi / 2
+            lobe = abs(math.cos(a * 2.5))
+            notch = lobe > 0.93 and r > R * 0.78
+            if r <= R * (0.5 + 0.5 * lobe) and not notch:
+                bloom[(bx + x, by + y)] = C['heart'] if r < 1.2 else C['petalShade'] if r < 2.2 else C['petal']
+    for (x, y) in bloom:
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            if (x + dx, y + dy) not in bloom:
+                put(x + dx, y + dy, C['shadow'])
+    for (x, y), c in bloom.items():
+        put(x, y, c)
+    return g
 
 
-# centre the sheared artwork on the tile
-left, right = 196 + (BASE - 810) * SHEAR, 948 + (BASE - 290) * SHEAR
-dx = (1024 - (right - left)) / 2 - left
-svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1b1e24"/>
-      <stop offset="1" stop-color="#0a0b0e"/>
-    </linearGradient>
-  </defs>
-  <rect x="32" y="32" width="960" height="960" rx="212" fill="url(#bg)"/>
-  <path fill="#f4f5f7" d="%s"/>
-  <path fill="#e5202c" d="%s"/>
-  <path fill="#e5202c" d="%s"/>
-  <path fill="#f4f5f7" d="%s"/>
-</svg>
-''' % (sheared(K, dx), sheared(F, dx), sheared(BAR_R, dx), sheared(BAR_W, dx))
-open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'keiflash.svg'), 'w').write(svg)
+def png(g, size):
+    """The grid centred on a transparent square, each pixel a crisp block."""
+    cell = size // 30
+    off = (size - cell * 26) // 2
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    for (x, y), c in g.items():
+        img.paste(Image.new('RGBA', (cell, cell), c), (off + x * cell, off + y * cell))
+    return img
+
+
+g = draw()
+rects = ''.join('<rect x="%d" y="%d" width="1.02" height="1.02" fill="%s"/>' % (x, y, c) for (x, y), c in g.items())
+open(os.path.join(HERE, 'keiflash.svg'), 'w').write(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 30 30" shape-rendering="crispEdges">%s</svg>\n' % rects)
+png(g, 256).save(os.path.join(HERE, 'keiflash-256.png'))
+png(g, 512).save(os.path.join(HERE, 'keiflash-512.png'))
+
+tmp = tempfile.mkdtemp()
+iconset = os.path.join(tmp, 'keiflash.iconset')
+os.mkdir(iconset)
+for s in (16, 32, 128, 256, 512):
+    png(g, max(s, 30) if s >= 30 else 32).resize((s, s), Image.NEAREST).save(os.path.join(iconset, 'icon_%dx%d.png' % (s, s)))
+    png(g, s * 2 if s * 2 >= 30 else 32).resize((s * 2, s * 2), Image.NEAREST).save(os.path.join(iconset, 'icon_%dx%d@2x.png' % (s, s)))
+png(g, 1024).save(os.path.join(iconset, 'icon_512x512@2x.png'))
+subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', os.path.join(HERE, 'keiflash.icns')], check=True)
+shutil.rmtree(tmp)
+print('wrote keiflash.svg, keiflash-256.png, keiflash-512.png, keiflash.icns')

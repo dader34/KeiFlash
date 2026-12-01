@@ -17,6 +17,9 @@
   <ItemGroup>
     <!-- The logo (assets/make_logo.py draws it) as the window icon. -->
     <AvaloniaResource Include="..\..\assets\keiflash-256.png" Link="Assets\keiflash.png" />
+    <!-- The cherry-blossom background and the pixel font (SIL OFL, assets/fonts/OFL.txt). -->
+    <AvaloniaResource Include="..\..\assets\sakura-bg.png" Link="Assets\sakura-bg.png" />
+    <AvaloniaResource Include="..\..\assets\fonts\DotGothic16-Regular.ttf" Link="Assets\Fonts\DotGothic16-Regular.ttf" />
   </ItemGroup>
 
   <ItemGroup>

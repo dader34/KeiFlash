@@ -1,0 +1,175 @@
+<!-- KeiFlash's look: pink pixel cherry blossom, DotGothic16 for headings and buttons. -->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <FontFamily x:Key="Pixel">avares://KeiFlash/Assets/Fonts#DotGothic16</FontFamily>
+    <FontFamily x:Key="Mono">JetBrains Mono, Menlo, monospace</FontFamily>
+    <SolidColorBrush x:Key="Ink" Color="#3A1428" />
+    <SolidColorBrush x:Key="Ink2" Color="#86506B" />
+    <SolidColorBrush x:Key="Line" Color="#F1CADB" />
+    <SolidColorBrush x:Key="Paper" Color="#FFF7FA" />
+    <SolidColorBrush x:Key="Glass" Color="#E6FFF7FA" />
+    <SolidColorBrush x:Key="Well" Color="#FDECF3" />
+    <SolidColorBrush x:Key="Blush" Color="#FFE1ED" />
+    <SolidColorBrush x:Key="Sakura" Color="#EF5B9C" />
+    <SolidColorBrush x:Key="SakuraDeep" Color="#C93578" />
+    <SolidColorBrush x:Key="Night" Color="#2A1220" />
+    <LinearGradientBrush x:Key="PinkFill" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Offset="0" Color="#F77BB0" />
+      <GradientStop Offset="0.55" Color="#E2478D" />
+      <GradientStop Offset="1" Color="#C93578" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="PinkFillHover" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Offset="0" Color="#FF8DBD" />
+      <GradientStop Offset="0.55" Color="#EC5598" />
+      <GradientStop Offset="1" Color="#D23F82" />
+    </LinearGradientBrush>
+    <StreamGeometry x:Key="IconFlash">M6,0h1v1h-1z M7,0h1v1h-1z M8,0h1v1h-1z M9,0h1v1h-1z M5,1h1v1h-1z M6,1h1v1h-1z M7,1h1v1h-1z M8,1h1v1h-1z M4,2h1v1h-1z M5,2h1v1h-1z M6,2h1v1h-1z M7,2h1v1h-1z M3,3h1v1h-1z M4,3h1v1h-1z M5,3h1v1h-1z M6,3h1v1h-1z M2,4h1v1h-1z M3,4h1v1h-1z M4,4h1v1h-1z M5,4h1v1h-1z M6,4h1v1h-1z M7,4h1v1h-1z M8,4h1v1h-1z M9,4h1v1h-1z M1,5h1v1h-1z M2,5h1v1h-1z M3,5h1v1h-1z M4,5h1v1h-1z M5,5h1v1h-1z M6,5h1v1h-1z M7,5h1v1h-1z M8,5h1v1h-1z M4,6h1v1h-1z M5,6h1v1h-1z M6,6h1v1h-1z M7,6h1v1h-1z M3,7h1v1h-1z M4,7h1v1h-1z M5,7h1v1h-1z M6,7h1v1h-1z M2,8h1v1h-1z M3,8h1v1h-1z M4,8h1v1h-1z M1,9h1v1h-1z M2,9h1v1h-1z M0,10h1v1h-1z</StreamGeometry>
+    <StreamGeometry x:Key="IconLive">M3,0h1v1h-1z M4,0h1v1h-1z M5,0h1v1h-1z M6,0h1v1h-1z M7,0h1v1h-1z M1,1h1v1h-1z M2,1h1v1h-1z M8,1h1v1h-1z M9,1h1v1h-1z M1,2h1v1h-1z M9,2h1v1h-1z M0,3h1v1h-1z M2,3h1v1h-1z M8,3h1v1h-1z M10,3h1v1h-1z M0,4h1v1h-1z M7,4h1v1h-1z M10,4h1v1h-1z M0,5h1v1h-1z M7,5h1v1h-1z M10,5h1v1h-1z M0,6h1v1h-1z M6,6h1v1h-1z M10,6h1v1h-1z M0,7h1v1h-1z M6,7h1v1h-1z M10,7h1v1h-1z M0,8h1v1h-1z M5,8h1v1h-1z M6,8h1v1h-1z M7,8h1v1h-1z M10,8h1v1h-1z M1,9h1v1h-1z M9,9h1v1h-1z M2,10h1v1h-1z M3,10h1v1h-1z M4,10h1v1h-1z M5,10h1v1h-1z M6,10h1v1h-1z M7,10h1v1h-1z M8,10h1v1h-1z</StreamGeometry>
+    <StreamGeometry x:Key="IconCodes">M5,0h1v1h-1z M4,1h1v1h-1z M5,1h1v1h-1z M6,1h1v1h-1z M4,2h1v1h-1z M6,2h1v1h-1z M3,3h1v1h-1z M5,3h1v1h-1z M7,3h1v1h-1z M3,4h1v1h-1z M5,4h1v1h-1z M7,4h1v1h-1z M2,5h1v1h-1z M5,5h1v1h-1z M8,5h1v1h-1z M2,6h1v1h-1z M5,6h1v1h-1z M8,6h1v1h-1z M1,7h1v1h-1z M9,7h1v1h-1z M1,8h1v1h-1z M5,8h1v1h-1z M9,8h1v1h-1z M0,9h1v1h-1z M10,9h1v1h-1z M0,10h1v1h-1z M1,10h1v1h-1z M2,10h1v1h-1z M3,10h1v1h-1z M4,10h1v1h-1z M5,10h1v1h-1z M6,10h1v1h-1z M7,10h1v1h-1z M8,10h1v1h-1z M9,10h1v1h-1z M10,10h1v1h-1z</StreamGeometry>
+    <StreamGeometry x:Key="IconLogs">M0,0h1v1h-1z M1,0h1v1h-1z M2,0h1v1h-1z M3,0h1v1h-1z M4,0h1v1h-1z M5,0h1v1h-1z M6,0h1v1h-1z M7,0h1v1h-1z M8,0h1v1h-1z M9,0h1v1h-1z M10,0h1v1h-1z M0,1h1v1h-1z M2,1h1v1h-1z M4,1h1v1h-1z M10,1h1v1h-1z M0,2h1v1h-1z M1,2h1v1h-1z M2,2h1v1h-1z M3,2h1v1h-1z M4,2h1v1h-1z M5,2h1v1h-1z M6,2h1v1h-1z M7,2h1v1h-1z M8,2h1v1h-1z M9,2h1v1h-1z M10,2h1v1h-1z M0,3h1v1h-1z M10,3h1v1h-1z M0,4h1v1h-1z M2,4h1v1h-1z M10,4h1v1h-1z M0,5h1v1h-1z M3,5h1v1h-1z M10,5h1v1h-1z M0,6h1v1h-1z M4,6h1v1h-1z M10,6h1v1h-1z M0,7h1v1h-1z M3,7h1v1h-1z M10,7h1v1h-1z M0,8h1v1h-1z M2,8h1v1h-1z M5,8h1v1h-1z M6,8h1v1h-1z M7,8h1v1h-1z M8,8h1v1h-1z M10,8h1v1h-1z M0,9h1v1h-1z M10,9h1v1h-1z M0,10h1v1h-1z M1,10h1v1h-1z M2,10h1v1h-1z M3,10h1v1h-1z M4,10h1v1h-1z M5,10h1v1h-1z M6,10h1v1h-1z M7,10h1v1h-1z M8,10h1v1h-1z M9,10h1v1h-1z M10,10h1v1h-1z</StreamGeometry>
+    <StreamGeometry x:Key="IconTune">M1,0h1v1h-1z M5,0h1v1h-1z M9,0h1v1h-1z M1,1h1v1h-1z M5,1h1v1h-1z M9,1h1v1h-1z M0,2h1v1h-1z M1,2h1v1h-1z M2,2h1v1h-1z M5,2h1v1h-1z M9,2h1v1h-1z M1,3h1v1h-1z M5,3h1v1h-1z M8,3h1v1h-1z M9,3h1v1h-1z M10,3h1v1h-1z M1,4h1v1h-1z M4,4h1v1h-1z M5,4h1v1h-1z M6,4h1v1h-1z M9,4h1v1h-1z M1,5h1v1h-1z M5,5h1v1h-1z M9,5h1v1h-1z M1,6h1v1h-1z M5,6h1v1h-1z M9,6h1v1h-1z M1,7h1v1h-1z M5,7h1v1h-1z M9,7h1v1h-1z M1,8h1v1h-1z M5,8h1v1h-1z M9,8h1v1h-1z M1,9h1v1h-1z M5,9h1v1h-1z M9,9h1v1h-1z M1,10h1v1h-1z M5,10h1v1h-1z M9,10h1v1h-1z</StreamGeometry>
+  </Styles.Resources>
+
+  <Style Selector="Window">
+    <Setter Property="Background" Value="#FBDCEA" />
+    <Setter Property="Foreground" Value="{StaticResource Ink}" />
+  </Style>
+  <Style Selector="TextBlock.title">
+    <Setter Property="FontFamily" Value="{StaticResource Pixel}" />
+    <Setter Property="FontSize" Value="22" />
+    <Setter Property="Foreground" Value="{StaticResource Ink}" />
+  </Style>
+  <Style Selector="TextBlock.h">
+    <Setter Property="FontFamily" Value="{StaticResource Pixel}" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Foreground" Value="{StaticResource SakuraDeep}" />
+    <Setter Property="Margin" Value="0,0,0,8" />
+  </Style>
+
+  <!-- the frosted window panel and the cards inside it -->
+  <Style Selector="Border.win">
+    <Setter Property="Background" Value="{StaticResource Glass}" />
+    <Setter Property="BorderBrush" Value="#FFFFFF" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="BoxShadow" Value="0 12 30 0 #33A8285F" />
+  </Style>
+  <Style Selector="Border.card, Border.tile">
+    <Setter Property="Background" Value="{StaticResource Paper}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="CornerRadius" Value="3" />
+  </Style>
+  <Style Selector="Border.card">
+    <Setter Property="Padding" Value="14,12" />
+  </Style>
+  <Style Selector="Border.console">
+    <Setter Property="Background" Value="{StaticResource Night}" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Padding" Value="12,8" />
+  </Style>
+  <Style Selector="Border.console SelectableTextBlock">
+    <Setter Property="Foreground" Value="#F6DBE7" />
+    <Setter Property="SelectionBrush" Value="#80EF5B9C" />
+  </Style>
+
+  <!-- pixel buttons -->
+  <Style Selector="Button">
+    <Setter Property="FontFamily" Value="{StaticResource Pixel}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="Background" Value="{StaticResource PinkFill}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Padding" Value="16,8" />
+    <Setter Property="MinHeight" Value="34" />
+  </Style>
+  <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource PinkFillHover}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource SakuraDeep}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#E6D3DC" />
+    <Setter Property="Foreground" Value="#A88BA0" />
+  </Style>
+  <Style Selector="Button.ghost">
+    <Setter Property="Background" Value="{StaticResource Blush}" />
+    <Setter Property="Foreground" Value="{StaticResource SakuraDeep}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FFD3E4" />
+    <Setter Property="Foreground" Value="{StaticResource SakuraDeep}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Sakura}" />
+  </Style>
+
+  <!-- inputs -->
+  <Style Selector="TextBox, ComboBox">
+    <Setter Property="Background" Value="{StaticResource Paper}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Foreground" Value="{StaticResource Ink}" />
+  </Style>
+  <Style Selector="ListBox">
+    <Setter Property="Background" Value="{StaticResource Paper}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="CornerRadius" Value="3" />
+  </Style>
+  <Style Selector="ProgressBar">
+    <Setter Property="Foreground" Value="{StaticResource Sakura}" />
+    <Setter Property="Background" Value="{StaticResource Well}" />
+    <Setter Property="CornerRadius" Value="2" />
+  </Style>
+
+  <!-- the side rail: tabs on the left with pixel icons -->
+  <Style Selector="TabControl.rail">
+    <Setter Property="TabStripPlacement" Value="Left" />
+    <Setter Property="Padding" Value="18,16,18,12" />
+  </Style>
+  <Style Selector="TabControl.rail /template/ ItemsPresenter#PART_ItemsPresenter">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="TabControl.rail TabItem">
+    <Setter Property="Width" Value="84" />
+    <Setter Property="MinHeight" Value="64" />
+    <Setter Property="Padding" Value="0,8" />
+    <Setter Property="Margin" Value="8,2" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{StaticResource Ink2}" />
+    <Setter Property="CornerRadius" Value="3" />
+  </Style>
+  <Style Selector="TabControl.rail TabItem:selected">
+    <Setter Property="Background" Value="{StaticResource Paper}" />
+    <Setter Property="Foreground" Value="{StaticResource SakuraDeep}" />
+  </Style>
+  <Style Selector="TabControl.rail TabItem:pointerover /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{StaticResource Blush}" />
+  </Style>
+  <Style Selector="TabControl.rail TabItem:selected /template/ Border#PART_SelectedPipe">
+    <Setter Property="Background" Value="{StaticResource Sakura}" />
+  </Style>
+  <Style Selector="TabControl.rail TabItem StackPanel.tab">
+    <Setter Property="Spacing" Value="4" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TabControl.rail TabItem StackPanel.tab Path">
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Stretch" Value="Uniform" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="Fill" Value="{Binding $parent[TabItem].Foreground}" />
+  </Style>
+  <Style Selector="TabControl.rail TabItem StackPanel.tab TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Pixel}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+</Styles>

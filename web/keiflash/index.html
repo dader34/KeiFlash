@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KeiFlash</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Zen+Maru+Gothic:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<!--
+  KeiFlash for the browser: identify, read and flash Honda RK-series ECMs
+  through a candleLight (gs_usb) CAN adapter over WebUSB.
+  Serve from localhost and open in Chrome or Edge.
+-->
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+
+<!-- splash -->
+<section id="splash">
+  <div class="sign">
+    <h1 class="logo" id="splashLogo"><span class="sr">KeiFlash</span></h1>
+    <button id="enter" class="px big">Enter</button>
+  </div>
+  <p class="corner">WebUSB · candleLight</p>
+</section>
+
+<!-- app -->
+<main id="app" hidden>
+  <div class="win">
+    <header class="bar">
+      <div class="brand"><span class="mark" id="barLogo"></span><b>KeiFlash</b></div>
+      <div class="chips">
+        <span class="chip" id="chipAdapter"><i></i><span>Adapter</span></span>
+        <span class="chip" id="chipEcm"><i></i><span>ECM</span></span>
+      </div>
+      <button class="px sm" id="btnAdapter">Connect adapter</button>
+    </header>
+
+    <nav class="rail" aria-label="Sections">
+      <button data-tab="ecm" aria-current="page"><span class="k"></span><span>ECM</span></button>
+      <button data-tab="read"><span class="k"></span><span>Read</span></button>
+      <button data-tab="flash"><span class="k"></span><span>Flash</span></button>
+      <button data-tab="backups"><span class="k"></span><span>Backups</span></button>
+      <button data-tab="console"><span class="k"></span><span>Console</span></button>
+    </nav>
+
+    <div class="pane">
+
+      <!-- ECM -->
+      <section class="tab" id="tab-ecm">
+        <div class="hero">
+          <div class="plate" id="plate">
+            <div class="plate-top"><span>Engine ECM</span><span id="plAddr">Not identified</span></div>
+            <div class="plate-pn empty" id="plPn">•••••-•••-••••</div>
+            <div class="plate-bar"></div>
+            <div class="plate-bot"><span id="plFam">Connect the adapter, then identify</span><span id="plVin"></span></div>
+          </div>
+          <div class="actions">
+            <button class="px" id="btnIdentify">Identify ECM</button>
+            <p class="note">Identify only reads: default session, nothing written. Reads unlock the ECM by themselves.</p>
+          </div>
+        </div>
+        <div class="cards">
+          <div class="card">
+            <h3>Identification</h3>
+            <dl class="kv" id="ids">
+              <dt>Calibration ID</dt><dd>—</dd><dt>VIN</dt><dd>—</dd><dt>ECU identification</dt><dd>—</dd>
+            </dl>
+          </div>
+          <div class="card">
+            <h3>Link</h3>
+            <dl class="kv" id="link">
+              <dt>Adapter</dt><dd>—</dd><dt>Bit timing</dt><dd>—</dd><dt>Address</dt><dd>—</dd><dt>Mode</dt><dd>—</dd>
+            </dl>
+          </div>
+          <div class="card">
+            <h3 id="readyTitle">Not ready to flash</h3>
+            <ul class="checks" id="readyList"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- READ -->
+      <section class="tab" id="tab-read" hidden>
+        <div class="head2">
+          <h2>Read the ECM</h2>
+          <p>Four bytes per request under the 27 41 grant, with tester-present every two seconds. A full read is also kept as this ECM's backup.</p>
+        </div>
+        <div class="presets" id="presets"></div>
+        <div class="custom">
+          <label>From <input id="rStart" value="0x000000" spellcheck="false"></label>
+          <label>To <input id="rEnd" value="0x200000" spellcheck="false"></label>
+          <button class="px" id="btnRead">Start read</button>
+          <button class="px ghost" id="btnReadStop" disabled>Stop</button>
+        </div>
+        <div class="progress" id="readProg">
+          <div class="pbar"><i></i></div>
+          <div class="pstats"><span id="rDone">Idle</span><span id="rRate"></span><span id="rEta"></span></div>
+        </div>
+        <div class="mapwrap">
+          <div class="map" id="readMap" aria-label="Flash map, one cell per 4 KB"></div>
+          <div class="legend"><span><i class="lb"></i>Boot block</span><span><i class="l1"></i>Program</span><span><i class="l2"></i>Program + calibration</span><span><i class="ld"></i>Read</span></div>
+        </div>
+        <div class="result" id="readResult" hidden></div>
+      </section>
+
+      <!-- FLASH -->
+      <section class="tab" id="tab-flash" hidden>
+        <div class="head2">
+          <h2>Flash the ECM</h2>
+          <p>Honda's own rewrite sequence. Everything is checked before a byte goes out; the erase is the point of no return, and the boot block keeps answering after it.</p>
+        </div>
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept=".rwd,.gz,.bin" hidden>
+          <span class="dk" id="dropIcon"></span>
+          <b>Drop a rewrite file or bin</b>
+          <span>.rwd · .rwd.gz · app image (1.9 MB) · full dump (2 MB)</span>
+        </label>
+        <div class="flashgrid" id="flashBody" hidden>
+          <div class="card" id="imgCard"></div>
+          <div class="card">
+            <h3>Before you flash</h3>
+            <ul class="checks" id="gate"></ul>
+            <label class="tick"><input type="checkbox" id="tkPower"> A charger holds the battery steady</label>
+            <label class="tick"><input type="checkbox" id="tkEngine"> Engine off, ignition on</label>
+            <label class="tick" id="tkRecWrap" hidden><input type="checkbox" id="tkRecovery"> Recovery flash (the boot block is answering)</label>
+            <button class="hold" id="btnHold" disabled><span class="fill"></span><span class="lbl">Hold to flash</span></button>
+            <p class="note" id="holdNote">Press and hold for two seconds.</p>
+          </div>
+        </div>
+        <div class="stages" id="stages" hidden></div>
+        <div class="progress" id="flashProg" hidden>
+          <div class="pbar"><i></i></div>
+          <div class="pstats"><span id="fDone"></span><span id="fRate"></span><span id="fEta"></span></div>
+        </div>
+        <div class="result" id="flashResult" hidden></div>
+      </section>
+
+      <!-- BACKUPS -->
+      <section class="tab" id="tab-backups" hidden>
+        <div class="head2">
+          <h2>Backups</h2>
+          <p>Whole-ECM reads kept in this browser. A flash needs one of the connected ECM first.</p>
+        </div>
+        <div class="blist" id="blist"></div>
+      </section>
+
+      <!-- CONSOLE -->
+      <section class="tab" id="tab-console" hidden>
+        <div class="head2 row">
+          <h2>Console</h2>
+          <div class="tools">
+            <label class="tick inline"><input type="checkbox" id="wire"> Wire trace</label>
+            <button class="px ghost sm" id="btnSaveLog">Save log</button>
+            <button class="px ghost sm" id="btnClearLog">Clear</button>
+          </div>
+        </div>
+        <div class="console" id="console"></div>
+      </section>
+    </div>
+
+    <footer class="status">
+      <span id="stLast">Ready.</span>
+      <span class="meters"><span id="stTx">TX 0</span><span id="stRx">RX 0</span><span id="stErr">ERR 0</span></span>
+    </footer>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+  <div class="modal" id="modal" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+      <h3 id="mTitle"></h3>
+      <p id="mText"></p>
+      <div class="btns"><button class="px ghost" id="mNo">Cancel</button><button class="px" id="mYes">Start</button></div>
+    </div>
+  </div>
+</main>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

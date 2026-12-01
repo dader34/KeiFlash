@@ -1,0 +1,8 @@
+// Serves the web app (keiflash/) as static files at keiflash.danner.ink.
+// Deploy: npx wrangler deploy   (from this folder)
+{
+  "name": "keiflash",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./keiflash" },
+  "routes": [{ "pattern": "keiflash.danner.ink", "custom_domain": true }]
+}
