@@ -2,6 +2,8 @@
  * @file Live values: Honda's data list (22 26xx, about forty values a
  * request) where the ECM answers it, standard OBD values (mode 01) and
  * misfire counts (mode 06) otherwise. Read-only, default session.
+ * Optional internal values come from RAM (23 14) after the level 41 unlock;
+ * their addresses fit only programs built from A960's code.
  * Ported from KeiFlash's RkDataList and RkObd.
  */
 const STOICH = 14.7;
@@ -77,6 +79,83 @@ export const OBD = [
 ].map(([pid, key, label, unit, dp, decode, slow]) => ({pid, key, label, unit, dp, decode, slow: !!slow}))
   .concat([1, 2, 3, 4, 5, 6].map(n => ({key: 'misfire' + n, label: `Misfires, cylinder ${n}`, unit: '', dp: 0, slow: true, monitor: 0xa1 + n, test: 0x0c})));
 
+/** Programs built from A960's code, so with its RAM layout. */
+export const MEM_PROGRAMS = ['37805-RK2-A960', '37805-RK2-X950', '37805-RK2-A130'];
+
+/** RAM values: [key, label, unit, decimals, address, size, signed, scale, group]. Group 'trans' is read every round. */
+export const MEM = [
+  ['at_state', 'Shift state', '', 0, 0x40009819, 1, false, 1, 'trans'],
+  ['at_state_gear', 'Shift state, gear', '', 0, 0x4000981a, 1, false, 1, 'trans'],
+  ['at_phase', 'Shift phase', '', 0, 0x40009856, 1, false, 1, 'trans'],
+  ['at_gear', 'Gear, commanded', '', 0, 0x4000985b, 1, false, 1, 'trans'],
+  ['at_gear_target', 'Gear, target', '', 0, 0x4000986a, 1, false, 1, 'trans'],
+  ['at_gear_pos', 'Gear, measured', '', 2, 0x40007000, 2, false, 1 / 8192, 'trans'],
+  ['at_input_rpm', 'Input shaft speed', 'rpm', 0, 0x40008f86, 2, true, 1, 'trans'],
+  ['at_press_a', 'Clutch pressure A', '', 0, 0x4000906e, 2, true, 1, 'trans'],
+  ['at_press_b', 'Clutch pressure B', '', 0, 0x40009074, 2, true, 1, 'trans'],
+  ['at_press_c', 'Clutch pressure C', '', 0, 0x4000907a, 2, true, 1, 'trans'],
+  ['at_press_d', 'Clutch pressure D', '', 0, 0x40009080, 2, true, 1, 'trans'],
+  // fuel-cut reasons (A960 list at 0x1BA2E0) and what moves the rev limit, read every round
+  ['cut_rev', 'Fuel cut: rev limiter', '', 0, 0x4000a1af, 1, false, 1, 'trans'],
+  ['cut_decel', 'Fuel cut: deceleration', '', 0, 0x40009ceb, 1, false, 1, 'trans'],
+  ['cut_speed', 'Fuel cut: speed limit', '', 0, 0x4000a1bb, 1, false, 1, 'trans'],
+  ['cut_a207', 'Fuel cut: reason A207', '', 0, 0x4000a207, 1, false, 1, 'trans'],
+  ['cut_a1f9', 'Fuel cut: reason A1F9', '', 0, 0x4000a1f9, 1, false, 1, 'trans'],
+  ['rev_over', 'Rev limit exceeded', '', 0, 0x40005aea, 1, false, 1, 'trans'],
+  ['rev_mode', 'Rev limit mode (cam request)', '', 0, 0x4000aad0, 1, false, 1, 'trans'],
+  ['cam_state', 'Cam switch state', '', 0, 0x4000aad2, 1, false, 1, 'trans'],
+  ['rev_cut_rpm', 'Rev limit, cut', 'rpm', 0, 0x40008f3c, 2, true, 1, 'trans'],
+  ['rev_resume_rpm', 'Rev limit, resume', 'rpm', 0, 0x40008f3e, 2, true, 1, 'trans'],
+  ['decel_torque', 'Torque for decel cut', '', 0, 0x400083b8, 2, true, 1, 'trans'],
+  ...[1, 2, 3, 4, 5, 6].map(n => [`spark${n}`, `Spark, cylinder ${n}`, '°', 1, 0x4000ab42 + 2 * n, 2, true, 0.1, 'spark']),
+  ...[1, 2, 3, 4, 5, 6].map(n => [`spark_adj${n}`, `Spark adjustment, cylinder ${n}`, '°', 1, 0x4000b02e + 2 * n, 2, true, 0.1, 'spark']),
+  ['spark_common', 'Spark before cylinder terms', '°', 1, 0x400085c6, 2, true, 0.1, 'spark'],
+  ['retard_a', 'Spark retard A', '°', 1, 0x40008d5a, 2, true, 0.1, 'spark'],
+  ['retard_b', 'Spark retard B', '°', 1, 0x40008d7a, 2, true, 0.1, 'spark'],
+].map(([key, label, unit, dp, addr, size, signed, scale, group]) => ({key, label, unit, dp, addr, size, signed, scale, group}));
+
+/** The RAM values for a reported program version, or null when its layout is not known. */
+export function memFor(version) {
+  const v = (version || '').replace(/[\0 .]+$/, '');
+  return MEM_PROGRAMS.some(p => v.startsWith(p)) ? MEM : null;
+}
+
+/** Groups values into as few reads as possible: at most 4 bytes each, the service's limit. */
+export function memPlan(values) {
+  const out = [];
+  for (const v of [...values].sort((a, b) => a.addr - b.addr)) {
+    const last = out[out.length - 1];
+    if (last && v.addr >= last.addr && v.addr + v.size - last.addr <= 4) {
+      last.members.push([v, v.addr - last.addr]);
+      last.len = Math.max(last.len, v.addr + v.size - last.addr);
+    } else out.push({addr: v.addr, len: v.size, members: [[v, 0]]});
+  }
+  return out;
+}
+
+/** The values in one read's data bytes; values past a short reply are left out. */
+export function memDecode(block, data) {
+  const got = {};
+  for (const [v, at] of block.members) {
+    if (!data || at + v.size > data.length) continue;
+    let raw = 0;
+    for (let i = 0; i < v.size; i++) raw = raw * 256 + data[at + i];
+    if (v.signed && raw >= 2 ** (8 * v.size - 1)) raw -= 2 ** (8 * v.size);
+    got[v.key] = raw * v.scale;
+  }
+  return got;
+}
+
+/** One pass over a plan, one try per read; a read the ECM refuses or misses is skipped. */
+export async function readMem(tp, plan, timeout = 250) {
+  const got = {};
+  for (const b of plan) {
+    const r = await ask(tp, [0x23, 0x14, b.addr >>> 24, b.addr >>> 16 & 255, b.addr >>> 8 & 255, b.addr & 255, b.len], timeout);
+    if (r && r.length >= 2 && r[0] === 0x63) Object.assign(got, memDecode(b, r.slice(1)));
+  }
+  return got;
+}
+
 /** One request; the reply, or null on silence or refusal. */
 async function ask(tp, req, timeout) {
   try { return await tp.request(req, {timeout, pending: 2000}); } catch (e) { return null; }
@@ -124,10 +203,28 @@ export async function readObd(tp, o, timeout = 120) {
 }
 
 /**
- * Reads until `stop()`: the data list every round (TL 3.7 only), standard values
- * beside it one round in ten. `onStart(columns, source)` once, `onRound(seconds, latest)` each round.
+ * Unlocks level 41 and checks the first read. Returns the read plans
+ * {fast, slow}, or {note} saying why internal values are off.
  */
-export async function liveLoop(tp, {dataList, stop, onStart, onRound, log}) {
+async function startMemory(tp, {values, unlock}, log) {
+  if (!values) return {note: 'internal values not mapped for this program'};
+  try { await unlock(); } catch (e) {
+    log?.(`live: internal values off, unlock refused (${e.message})`);
+    return {note: 'internal values: unlock refused', unlocked: true};
+  }
+  const fast = memPlan(values.filter(v => v.group === 'trans'));
+  const slow = memPlan(values.filter(v => v.group !== 'trans'));
+  if (!Object.keys(await readMem(tp, fast)).length) return {note: 'internal values: memory reads refused', unlocked: true};
+  return {fast, slow, unlocked: true};
+}
+
+/**
+ * Reads until `stop()`: the data list every round (TL 3.7 only), standard values
+ * beside it one round in ten, and with `memory` ({values, unlock}) the RAM values:
+ * shift values every round, spark values one round in three.
+ * `onStart(columns, source)` once, `onRound(seconds, latest)` each round.
+ */
+export async function liveLoop(tp, {dataList, memory, stop, onStart, onRound, log}) {
   const blocks = dataList ? await readBlocks(tp) : null;
   const fromList = new Set(blocks ? FIELDS.map(f => f.key) : []);
   const have = [];
@@ -137,26 +234,34 @@ export async function liveLoop(tp, {dataList, stop, onStart, onRound, log}) {
     if (await readObd(tp, o, 200) != null) have.push(o);
   }
   if (!blocks && !have.length) throw new Error('the ECM answered none of the live values');
-  const columns = [...(blocks ? FIELDS : []), ...have].map(c => ({key: c.key, label: c.label, unit: c.unit, dp: c.dp}));
-  const source = blocks ? 'data list' : 'standard values';
-  log?.(`live: ${source}, ${columns.length} values (${have.length ? have.length + ' standard' : 'no standard'} extras)`);
-  onStart(columns, source);
-  const latest = {}, t0 = performance.now();
-  for (let round = 0; !stop(); round++) {
-    if (blocks) {
-      const raw = await readBlocks(tp);
-      if (raw) {
-        for (const f of FIELDS) delete latest[f.key];        // nothing to report goes blank, not stale
-        Object.assign(latest, decodeBlocks(raw));
+  const mem = memory ? await startMemory(tp, memory, log) : null;
+  try {
+    const memCols = mem?.fast ? memory.values : [];
+    const columns = [...(blocks ? FIELDS : []), ...have, ...memCols].map(c => ({key: c.key, label: c.label, unit: c.unit, dp: c.dp}));
+    const source = (blocks ? 'data list' : 'standard values') + (mem?.fast ? ' + internal values' : mem?.note ? ` (${mem.note})` : '');
+    log?.(`live: ${source}, ${columns.length} values (${have.length ? have.length + ' standard' : 'no standard'} extras)`);
+    onStart(columns, source);
+    const latest = {}, t0 = performance.now();
+    for (let round = 0; !stop(); round++) {
+      if (blocks) {
+        const raw = await readBlocks(tp);
+        if (raw) {
+          for (const f of FIELDS) delete latest[f.key];        // nothing to report goes blank, not stale
+          Object.assign(latest, decodeBlocks(raw));
+        }
       }
+      for (const o of have) {
+        if (stop()) break;
+        if ((o.slow || blocks) && round % 10) continue;
+        const x = await readObd(tp, o);
+        if (x != null) latest[o.key] = x;
+      }
+      if (mem?.fast && !stop()) Object.assign(latest, await readMem(tp, round % 3 ? mem.fast : [...mem.fast, ...mem.slow]));
+      onRound((performance.now() - t0) / 1000, latest);
     }
-    for (const o of have) {
-      if (stop()) break;
-      if ((o.slow || blocks) && round % 10) continue;
-      const x = await readObd(tp, o);
-      if (x != null) latest[o.key] = x;
-    }
-    onRound((performance.now() - t0) / 1000, latest);
+  } finally {
+    // back to the default session, which also drops the level 41 grant
+    if (mem?.unlocked) await ask(tp, [0x10, 0x01], 500);
   }
 }
 

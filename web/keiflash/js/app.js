@@ -347,6 +347,7 @@ $('#btnLive').onclick = () => {
   if (S.busy === 'live') { S.liveStop = true; $('#btnLive').textContent = 'Stopping…'; return; }
   if (!S.bus || !S.ecm) return toast('Identify the ECM first.');
   const record = $('#liveRec').checked;
+  const internal = $('#liveMem').checked;
   S.liveStop = false;
   S.liveRows = [];
   S.liveLast = {};
@@ -354,12 +355,14 @@ $('#btnLive').onclick = () => {
   quietly(run('live', 'live', async () => {
     $('#btnLive').textContent = 'Stop';
     $('#liveRec').disabled = true;
+    $('#liveMem').disabled = true;
     liveEmpty('Asking the ECM which values it answers…');
     const t = new IsoTp(S.bus, S.ecm.ecu, trace);
     let cols = [], q = false, last = {}, secs = 0, source = '';
     try {
       await live.liveLoop(t, {
         dataList: S.ecm.fam?.prefix === '37805-RK2',
+        memory: internal ? {values: live.memFor(S.ecm.version), unlock: () => rk.unlock41(t, S.ecm.fam?.level41, log)} : null,
         stop: () => S.liveStop || !S.bus,
         log,
         onStart: (c, src) => { cols = c; source = src; liveTiles(c); },
@@ -380,6 +383,7 @@ $('#btnLive').onclick = () => {
     } finally {
       $('#btnLive').textContent = 'Start';
       $('#liveRec').disabled = false;
+      $('#liveMem').disabled = false;
       S.liveCols = cols;
       if (record && S.liveRows.length) {
         const rows = S.liveRows.length;
