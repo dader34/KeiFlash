@@ -1,10 +1,17 @@
 /**
  * @file The pixel-art cherry blossom scene behind the app: a dithered pink
- * sky, a far mountain, two flowering branches and falling petals, drawn at
- * 320x180 and scaled up without smoothing.
+ * sky, a far mountain, two flowering branches and falling petals, drawn small
+ * in the window's own shape and scaled up without smoothing.
  */
 
-const W = 320, H = 180;
+let W = 320, H = 180;
+
+/** Sizes the scene to the window's shape, 180 pixels on its short side. */
+function fit() {
+  const a = innerWidth / Math.max(1, innerHeight);
+  if (a >= 1) { H = 180; W = Math.min(480, Math.round(180 * a)); }
+  else { W = 180; H = Math.min(480, Math.round(180 / a)); }
+}
 
 const PAL = {
   sky: ['#fde9f1', '#fbdcea', '#f8cfe2', '#f4c1d9'],
@@ -23,21 +30,26 @@ const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 
 const BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+
 function sky(ctx) {
-  const bands = PAL.sky.length;
-  for (let y = 0; y < H; y++) {
+  const cols = PAL.sky.map(rgb), bands = cols.length, img = ctx.createImageData(W, H), d = img.data;
+  for (let y = 0, i = 0; y < H; y++) {
     const t = y / H * (bands - 1);
     const lo = Math.floor(t), f = t - lo;
-    for (let x = 0; x < W; x++) {
-      const c = f * 16 > BAYER[y & 3][x & 3] ? Math.min(lo + 1, bands - 1) : lo;
-      ctx.fillStyle = PAL.sky[c];
-      ctx.fillRect(x, y, 1, 1);
+    for (let x = 0; x < W; x++, i += 4) {
+      const c = cols[f * 16 > BAYER[y & 3][x & 3] ? Math.min(lo + 1, bands - 1) : lo];
+      d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
     }
   }
+  ctx.putImageData(img, 0, 0);
 }
 
 function mountain(ctx) {
   const peak = 196, top = 62, base = 136;
+  // drawn for 320x180: keep it right of centre, standing on the bottom edge
+  ctx.save();
+  ctx.translate(Math.round(W * 0.61) - peak, H - 180);
   for (let x = 90; x < 310; x++) {
     const d = Math.abs(x - peak), slope = d < 10 ? d * 0.5 : 5 + (d - 10) * 0.62;
     const y0 = Math.round(top + slope + Math.sin(x * 0.21) * 0.8);
@@ -49,8 +61,9 @@ function mountain(ctx) {
       ctx.fillRect(x, y, 1, 1);
     }
   }
+  ctx.restore();
   for (let x = 0; x < W; x++) {
-    const y0 = Math.round(146 + Math.sin(x * 0.035) * 6 + Math.sin(x * 0.11) * 2);
+    const y0 = H - 180 + Math.round(146 + Math.sin(x * 0.035) * 6 + Math.sin(x * 0.11) * 2);
     for (let y = y0; y < H; y++) {
       ctx.fillStyle = PAL.hill[(y - y0 < 2 || (x + y) % 3 === 0) ? 0 : 1];
       ctx.fillRect(x, y, 1, 1);
@@ -107,24 +120,31 @@ function tree(ctx, x, y, ang, len, w) {
 
 /** Starts the scene on `canvas`; returns {burst()} for the enter transition. */
 export function startSakura(canvas) {
-  canvas.width = W;
-  canvas.height = H;
   const ctx = canvas.getContext('2d');
-  const base = document.createElement('canvas');
-  base.width = W; base.height = H;
-  const b = base.getContext('2d');
-  sky(b);
-  mountain(b);
-  seed = 7;
-  const tips = [
-    ...tree(b, -6, 6, 0.32, 46, 6),
-    ...tree(b, -4, 44, 0.05, 30, 4),
-    ...tree(b, W + 6, H - 10, Math.PI + 0.35, 44, 6),
-    ...tree(b, W + 4, H - 46, Math.PI + 0.08, 26, 4),
-  ];
-
+  const base = document.createElement('canvas'), b = base.getContext('2d');
+  let tips = [];
+  canvas.width = 0;
+  const build = () => {
+    const w = W, h = H;
+    fit();
+    if (canvas.width === W && canvas.height === H) return;
+    for (const p of petals) { p.x *= W / w; p.y *= H / h; }
+    canvas.width = base.width = W;
+    canvas.height = base.height = H;
+    sky(b);
+    mountain(b);
+    seed = 7;
+    tips = [
+      ...tree(b, -6, 6, 0.32, 46, 6),
+      ...tree(b, -4, 44, 0.05, 30, 4),
+      ...tree(b, W + 6, H - 10, Math.PI + 0.35, 44, 6),
+      ...tree(b, W + 4, H - 46, Math.PI + 0.08, 26, 4),
+    ];
+    ctx.drawImage(base, 0, 0);
+  };
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const petals = [];
+  build();
   const spawn = (x, y, fast) => petals.push({
     x: x ?? rnd() * W * 1.2 - 20, y: y ?? -4 - rnd() * 40,
     vx: (fast ? 1.6 + rnd() * 2.2 : 0.15 + rnd() * 0.35), vy: fast ? (rnd() - 0.5) * 1.4 : 0.22 + rnd() * 0.3,
@@ -159,6 +179,13 @@ export function startSakura(canvas) {
     if (!still) requestAnimationFrame(frame);
   }
   frame();
+  // redraw with the window, once a frame at most
+  let again = false;
+  addEventListener('resize', () => {
+    if (again) return;
+    again = true;
+    requestAnimationFrame(() => { again = false; build(); if (still) frame(); });
+  });
 
   return {
     burst() {

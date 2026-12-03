@@ -7,8 +7,14 @@
  * Ported from KeiFlash's RkDataList and RkObd.
  */
 const STOICH = 14.7;
-const BLOCK = 54, FLAGS = 6;
+const SLOW = [0x2660, 0x2661, 0x2201, 0x2220];      // read every fifth round
+const SLOW_EVERY = 5;
+// transmission blocks (22xx) are shorter than engine blocks (26xx)
+const flagsOf = id => id >> 8 === 0x22 ? 4 : 6;
+const sizeOf = id => id >> 8 === 0x22 ? 36 : 54;
+const bit = m => x => x & m ? 1 : 0;
 export const FAST = [0x2610, 0x2611, 0x2612];
+export const KNOCK = 0x2662;
 
 const trim = x => (x - 128) * 100 / 128;
 
@@ -27,7 +33,7 @@ export const FIELDS = [
   [0x2610, 5, 1, 'coolant_c', 'Coolant', '°C', 0, x => x - 40],
   [0x2610, 7, 1, 'intake_c', 'Intake air', '°C', 0, x => x - 40],
   [0x2610, 16, 1, 'battery_v', 'Battery', 'V', 1, x => x / 10],
-  [0x2610, 18, 2, 'inj1_raw', 'Injection duration 1 (raw)', '', 0, x => x],
+  [0x2610, 18, 2, 'inj_ms', 'Injection time', 'ms', 2, x => x * 0.004],
   [0x2612, 23, 2, 'inj2_raw', 'Injection duration 2 (raw)', '', 0, x => x],
   [0x2611, 14, 2, 'afr1', 'Air-fuel ratio, bank 1', ':1', 2, x => x / 32768 * STOICH],
   [0x2611, 26, 2, 'afr2', 'Air-fuel ratio, bank 2', ':1', 2, x => x / 32768 * STOICH],
@@ -38,6 +44,35 @@ export const FIELDS = [
   [0x2611, 29, 1, 'ltft2_pct', 'Long-term trim, bank 2', '%', 1, trim, 0],
   [0x2611, 20, 1, 'fuel_status1', 'Fuel loop status, bank 1', '', 0, x => x],
   [0x2611, 32, 1, 'fuel_status2', 'Fuel loop status, bank 2', '', 0, x => x],
+  [KNOCK, 2, 1, 'knock_retard', 'Knock retard', '°', 1, x => x / 2],
+  [KNOCK, 4, 1, 'knock_control', 'Knock control', '', 2, x => x / 128],
+  [KNOCK, 0, 1, 'knock_level', 'Knock sensor level (raw)', '', 0, x => x],
+  [0x2611, 12, 2, 'af_ma1', 'Air-fuel sensor current, bank 1', 'mA', 2, x => x / 256 - 128],
+  [0x2611, 24, 2, 'af_ma2', 'Air-fuel sensor current, bank 2', 'mA', 2, x => x / 256 - 128],
+  [0x2611, 21, 1, 'rear_o2_v1', 'Rear oxygen sensor, bank 1', 'V', 2, x => x * 5 / 255],
+  [0x2611, 33, 1, 'rear_o2_v2', 'Rear oxygen sensor, bank 2', 'V', 2, x => x * 5 / 255],
+  [0x2610, 27, 1, 'maf_v', 'Air flow sensor', 'V', 2, x => x * 5 / 255],
+  [0x2610, 17, 1, 'alt_pct', 'Alternator load', '%', 0, x => x * 100 / 256],
+  [0x2612, 6, 2, 'throttle_deg', 'Throttle angle', '°', 1, x => x * 0.005],
+  [0x2612, 8, 2, 'throttle_target_deg', 'Throttle angle, target', '°', 1, x => x * 0.005],
+  [0x2612, 15, 1, 'vtec_sol', 'VTEC solenoid', '', 0, bit(0x04)],
+  [0x2612, 15, 1, 'vtec_press', 'VTEC oil pressure switch', '', 0, bit(0x08)],
+  [0x2201, 22, 1, 'atf_c', 'Transmission fluid', '°C', 0, x => x - 40],
+  [0x2220, 3, 1, 'lockup_sol', 'Lock-up solenoid', '', 0, bit(0x40)],
+  [0x2220, 10, 1, 'conv_ratio_pct', 'Converter speed ratio', '%', 0, x => x],
+  [0x2220, 11, 1, 'gear_ratio', 'Gear ratio', '', 2, x => x / 32, 255],
+  [0x2220, 4, 1, 'at_sol_a_cmd', 'Pressure solenoid A, commanded', 'A', 2, x => x * 0.005],
+  [0x2220, 5, 1, 'at_sol_a_act', 'Pressure solenoid A, actual', 'A', 2, x => x * 0.005],
+  [0x2220, 6, 1, 'at_sol_b_cmd', 'Pressure solenoid B, commanded', 'A', 2, x => x * 0.005],
+  [0x2220, 7, 1, 'at_sol_b_act', 'Pressure solenoid B, actual', 'A', 2, x => x * 0.005],
+  [0x2220, 8, 1, 'at_sol_c_cmd', 'Pressure solenoid C, commanded', 'A', 2, x => x * 0.005],
+  [0x2220, 9, 1, 'at_sol_c_act', 'Pressure solenoid C, actual', 'A', 2, x => x * 0.005],
+  [0x2660, 16, 1, 'fuel_cut', 'Fuel cut', '', 0, bit(0x08)],
+  [0x2660, 22, 1, 'knock_sensor_ok', 'Knock sensor OK', '', 0, bit(0x40)],
+  [0x2661, 23, 2, 'idle_target_rpm', 'Idle speed, target', 'rpm', 0, x => x / 4],
+  [0x2661, 11, 1, 'elec_load_a', 'Electrical load', 'A', 1, x => x / 2],
+  [0x2661, 40, 1, 'fan_low', 'Radiator fan, low', '', 0, bit(0x08)],
+  [0x2661, 40, 1, 'fan_high', 'Radiator fan, high', '', 0, bit(0x10)],
   [0x2610, 8, 1, 'map_sensor_v', 'Manifold sensor', 'V', 2, x => x * 5 / 255],
   [0x2610, 4, 1, 'coolant_sensor_v', 'Coolant sensor', 'V', 2, x => x * 5 / 255],
   [0x2610, 6, 1, 'intake_sensor_v', 'Intake air sensor', 'V', 2, x => x * 5 / 255],
@@ -95,6 +130,13 @@ export const MEM = [
   ['at_press_b', 'Clutch pressure B', '', 0, 0x40009074, 2, true, 1, 'trans'],
   ['at_press_c', 'Clutch pressure C', '', 0, 0x4000907a, 2, true, 1, 'trans'],
   ['at_press_d', 'Clutch pressure D', '', 0, 0x40009080, 2, true, 1, 'trans'],
+  ['at_trq_req_a', 'Shift torque request A', '', 0, 0x400099c0, 1, false, 1, 'trans'],
+  ['at_trq_req_b', 'Shift torque request B', '', 0, 0x400099c1, 1, false, 1, 'trans'],
+  ['at_trq_factor', 'Shift torque factor', '%', 0, 0x40008e3e, 2, true, 100 / 256, 'trans'],
+  ['pedal_gate_pct', 'Pedal, as the shift crackle sees it', '%', 0, 0x4000960d, 1, false, 100 / 255, 'trans'],
+  ['lever_d', 'Shift lever in D', '', 0, 0x4000b145, 1, false, 1, 'spark'],
+  ['lever_s', 'Shift lever in S', '', 0, 0x4000b147, 1, false, 1, 'spark'],
+  ['at_eng_torque', 'Engine torque seen by transmission', '%', 0, 0x4000968e, 1, false, 100 / 240, 'trans'],
   // fuel-cut reasons (A960 list at 0x1BA2E0) and what moves the rev limit, read every round
   ['cut_rev', 'Fuel cut: rev limiter', '', 0, 0x4000a1af, 1, false, 1, 'trans'],
   ['cut_decel', 'Fuel cut: deceleration', '', 0, 0x40009ceb, 1, false, 1, 'trans'],
@@ -109,6 +151,19 @@ export const MEM = [
   ['decel_torque', 'Torque for decel cut', '', 0, 0x400083b8, 2, true, 1, 'trans'],
   ...[1, 2, 3, 4, 5, 6].map(n => [`spark${n}`, `Spark, cylinder ${n}`, '°', 1, 0x4000ab42 + 2 * n, 2, true, 0.1, 'spark']),
   ...[1, 2, 3, 4, 5, 6].map(n => [`spark_adj${n}`, `Spark adjustment, cylinder ${n}`, '°', 1, 0x4000b02e + 2 * n, 2, true, 0.1, 'spark']),
+  // knock: a firing counts as knock when the signal is above its threshold; each event raises the factor
+  ['knock_signal', 'Knock signal, last firing', '', 0, 0x40008e36, 2, true, 1, 'trans'],
+  ['knock_thresh_a', 'Knock threshold A', '', 0, 0x40008e32, 2, true, 1, 'trans'],
+  ['knock_thresh_b', 'Knock threshold B', '', 0, 0x40008e30, 2, true, 1, 'trans'],
+  ['knock_window', 'Knock threshold in use (0, 2, 4 = A)', '', 0, 0x400097b4, 1, false, 1, 'trans'],
+  ['knock_active', 'Knock detection running', '', 0, 0x4000a31c, 1, false, 1, 'trans'],
+  ['knock_event', 'Knock event', '', 0, 0x4000a31d, 1, false, 1, 'trans'],
+  ['knock_hit', 'Knock on last firing', '', 0, 0x4000a31f, 1, false, 1, 'trans'],
+  ['knock_factor', 'Knock factor, learned', '', 3, 0x400071b2, 2, false, 1 / 32768, 'trans'],
+  ['knock_factor_min', 'Knock factor, lower limit', '', 3, 0x400071b6, 2, false, 1 / 32768, 'spark'],
+  ['knock_factor_max', 'Knock factor, upper limit', '', 3, 0x400071b8, 2, false, 1 / 32768, 'spark'],
+  ['knock_hold', 'Knock factor held', '', 0, 0x4000a320, 1, false, 1, 'spark'],
+  ['knock_table_deg', 'Knock retard at factor 1.0', '°', 1, 0x40008b2a, 2, true, 0.1, 'spark'],
   ['spark_common', 'Spark before cylinder terms', '°', 1, 0x400085c6, 2, true, 0.1, 'spark'],
   ['retard_a', 'Spark retard A', '°', 1, 0x40008d5a, 2, true, 0.1, 'spark'],
   ['retard_b', 'Spark retard B', '°', 1, 0x40008d7a, 2, true, 0.1, 'spark'],
@@ -162,27 +217,27 @@ async function ask(tp, req, timeout) {
 }
 
 /** The data-list blocks by identifier, or null when the ECM does not answer the data list. */
-export async function readBlocks(tp, timeout = 300) {
-  const r = await ask(tp, [0x22, ...FAST.flatMap(id => [id >> 8, id & 255])], timeout);
-  const each = 2 + BLOCK;
-  if (!r || r.length !== 1 + each * FAST.length) return null;
+export async function readBlocks(tp, timeout = 300, ids = FAST) {
+  const r = await ask(tp, [0x22, ...ids.flatMap(id => [id >> 8, id & 255])], timeout);
+  if (!r || r.length !== 1 + ids.reduce((n, id) => n + 2 + sizeOf(id), 0)) return null;
   const out = {};
-  for (let i = 0; i < FAST.length; i++) {
-    const at = 1 + each * i;
-    if ((r[at] << 8 | r[at + 1]) !== FAST[i]) return null;
-    out[FAST[i]] = r.slice(at + 2, at + each);
+  let at = 1;
+  for (const id of ids) {
+    if ((r[at] << 8 | r[at + 1]) !== id) return null;
+    out[id] = r.slice(at + 2, at + 2 + sizeOf(id));
+    at += 2 + sizeOf(id);
   }
   return out;
 }
 
 /** The values in a set of blocks; fields with nothing to report are left out. */
-export function decodeBlocks(blocks) {
+export function decodeBlocks(blocks, fields = FIELDS) {
   const v = {};
-  for (const f of FIELDS) {
+  for (const f of fields) {
     const b = blocks[f.id];
     if (!b) continue;
     let raw = 0;
-    for (let i = 0; i < f.size; i++) raw = raw * 256 + b[FLAGS + f.offset + i];
+    for (let i = 0; i < f.size; i++) raw = raw * 256 + b[flagsOf(f.id) + f.offset + i];
     if (raw !== f.blank) v[f.key] = f.scale(raw);
   }
   return v;
@@ -225,8 +280,14 @@ async function startMemory(tp, {values, unlock}, log) {
  * `onStart(columns, source)` once, `onRound(seconds, latest)` each round.
  */
 export async function liveLoop(tp, {dataList, memory, stop, onStart, onRound, log}) {
-  const blocks = dataList ? await readBlocks(tp) : null;
-  const fromList = new Set(blocks ? FIELDS.map(f => f.key) : []);
+  // the knock block rides along where the ECM answers four blocks in one request
+  let ids = [...FAST, KNOCK];
+  let blocks = dataList ? await readBlocks(tp, 400, ids) : null;
+  if (dataList && !blocks) { ids = FAST; blocks = await readBlocks(tp); }
+  const slow = blocks && await readBlocks(tp, 400, SLOW) ? SLOW : [];
+  const fastFields = FIELDS.filter(f => ids.includes(f.id));
+  const listFields = FIELDS.filter(f => ids.includes(f.id) || slow.includes(f.id));
+  const fromList = new Set(blocks ? listFields.map(f => f.key) : []);
   const have = [];
   for (const o of OBD) {
     if (stop()) return;
@@ -237,17 +298,21 @@ export async function liveLoop(tp, {dataList, memory, stop, onStart, onRound, lo
   const mem = memory ? await startMemory(tp, memory, log) : null;
   try {
     const memCols = mem?.fast ? memory.values : [];
-    const columns = [...(blocks ? FIELDS : []), ...have, ...memCols].map(c => ({key: c.key, label: c.label, unit: c.unit, dp: c.dp}));
+    const columns = [...(blocks ? listFields : []), ...have, ...memCols].map(c => ({key: c.key, label: c.label, unit: c.unit, dp: c.dp}));
     const source = (blocks ? 'data list' : 'standard values') + (mem?.fast ? ' + internal values' : mem?.note ? ` (${mem.note})` : '');
     log?.(`live: ${source}, ${columns.length} values (${have.length ? have.length + ' standard' : 'no standard'} extras)`);
     onStart(columns, source);
     const latest = {}, t0 = performance.now();
     for (let round = 0; !stop(); round++) {
       if (blocks) {
-        const raw = await readBlocks(tp);
+        const raw = await readBlocks(tp, 300, ids);
         if (raw) {
-          for (const f of FIELDS) delete latest[f.key];        // nothing to report goes blank, not stale
+          for (const f of fastFields) delete latest[f.key];    // nothing to report goes blank, not stale
           Object.assign(latest, decodeBlocks(raw));
+        }
+        if (slow.length && round % SLOW_EVERY === 0 && !stop()) {
+          const more = await readBlocks(tp, 300, slow);
+          if (more) Object.assign(latest, decodeBlocks(more));
         }
       }
       for (const o of have) {

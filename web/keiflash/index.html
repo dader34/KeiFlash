@@ -43,6 +43,8 @@
       <button data-tab="live"><span class="k"></span><span>Live</span></button>
       <button data-tab="read"><span class="k"></span><span>Read</span></button>
       <button data-tab="flash"><span class="k"></span><span>Flash</span></button>
+      <button data-tab="tune"><span class="k"></span><span>Tune</span></button>
+      <button data-tab="stock"><span class="k"></span><span>Stock</span></button>
       <button data-tab="backups"><span class="k"></span><span>Backups</span></button>
       <button data-tab="logs"><span class="k"></span><span>Logs</span></button>
       <button data-tab="console"><span class="k"></span><span>Console</span></button>
@@ -125,7 +127,6 @@
       <section class="tab" id="tab-flash" hidden>
         <div class="head2">
           <h2>Flash the ECM</h2>
-          <p>Honda's own rewrite sequence. Everything is checked before a byte goes out; the erase is the point of no return, and the boot block keeps answering after it.</p>
         </div>
         <label class="drop" id="drop">
           <input type="file" id="file" accept=".rwd,.gz,.bin" hidden>
@@ -151,6 +152,49 @@
           <div class="pstats"><span id="fDone"></span><span id="fRate"></span><span id="fEta"></span></div>
         </div>
         <div class="result" id="flashResult" hidden></div>
+      </section>
+
+      <!-- TUNE -->
+      <section class="tab" id="tab-tune" hidden>
+        <div class="head2 row">
+          <div>
+            <h2>Tune</h2>
+            <p id="tuNote">Pops and ignition cut shift settings of the file loaded in Flash.</p>
+          </div>
+          <div class="tools" id="tuTools" hidden>
+            <button class="px ghost sm" id="btnTuneCar" title="Show what the car is running and send every change to it straight away">Go live</button>
+            <button class="px ghost sm" id="btnTuneDefaults">Defaults</button>
+            <button class="px ghost sm" id="btnTuneSave">Save .bin</button>
+            <button class="px" id="btnTuneFlash">Flash</button>
+          </div>
+        </div>
+        <div class="none" id="tuEmpty"><b id="tuEmptyIcon"></b><span id="tuEmptyText"></span><br><button class="px sm" id="btnTuneOpen" style="margin-top:14px">Load KeiFlash's image</button></div>
+        <div class="tunegrid" id="tuBody" hidden></div>
+      </section>
+
+      <!-- STOCK -->
+      <section class="tab" id="tab-stock" hidden>
+        <div class="head2">
+          <h2>Stock files</h2>
+          <p id="skIntro">Honda's original rewrite files, found by VIN, by car, or by part number.</p>
+        </div>
+        <div class="card finder">
+          <form class="frow" id="skVinForm">
+            <label>VIN <input id="skVin" maxlength="17" spellcheck="false" autocomplete="off" placeholder="17 characters"></label>
+            <button class="px" id="skVinGo">Find</button>
+            <span class="note" id="skVinNote">Decoded by NHTSA's free VIN service.</span>
+          </form>
+          <div class="frow">
+            <label>Model <select id="skModel"></select></label>
+            <label>Year <select id="skYear"></select></label>
+            <label>System <select id="skSys">
+              <option value="engine">Engine</option><option value="trans">Transmission</option><option value="">Everything</option>
+            </select></label>
+            <label class="grow">Part number or version <input id="skQ" type="search" spellcheck="false" placeholder="e.g. 37805-RK2 or A960"></label>
+          </div>
+        </div>
+        <p class="note" id="skCount"></p>
+        <div class="sklist" id="skList"></div>
       </section>
 
       <!-- BACKUPS -->

@@ -6,7 +6,9 @@ const rwd = process.env.KEIFLASH_RNA_RWD, bin = process.env.KEIFLASH_RNA_BIN;
 let fail = 0;
 const check = (what, ok, got = '') => { console.log((ok ? 'ok    ' : 'FAIL  ') + what + (ok ? '' : '  -- ' + got)); if (!ok) fail++; };
 check('RNA family reads and flashes', family('37805-RNA-A680').flash && family('37805-RNA-A680').readEnd === 0x100000);
-check('RK1 stays identify-only', !family('37805-RK1-A100').flash && !family('37805-RK1-A100').level41);
+check('RK1 reads with its proven key but does not flash', !family('37805-RK1-A100').flash && family('37805-RK1-A100').level41?.alg === 0x0d);
+check('R70 reads with key set 0x19, no flashing', !family('37805-R70-A830').flash && family('37805-R70-A830').level41?.alg === 0x19 && family('37805-R70-A830').readEnd === 0x200000);
+check('an ECM with no proven key stays identify-only', !family('37805-5J6-A010').flash && !family('37805-5J6-A010').level41);
 if (rwd && existsSync(rwd)) {
   const img = await loadImage(rwd, readFileSync(rwd));
   check(`rewrite file: 0x${img.start.toString(16)}+0x${img.size.toString(16)}, ECU 0x${img.ecu.toString(16)}, no problems`,

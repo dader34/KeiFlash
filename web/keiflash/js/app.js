@@ -2,7 +2,8 @@
  * @file KeiFlash web UI: splash, adapter, identify, unlock, read, flash,
  * backups and the console.
  *
- * - A flash outside recovery needs a backup of the connected ECM first.
+ * - A flash outside recovery needs a backup of the connected ECM first, except
+ *   when served from this machine (dev).
  * - The flash starts only from a two-second hold; there is no stop once it runs.
  */
 import {GsUsb, DEVICES} from './gsusb.js';
@@ -13,6 +14,9 @@ import {startSakura} from './sakura.js';
 import {logoSvg, setFavicon} from './logo.js';
 import {icon} from './icons.js';
 import * as live from './live.js';
+import * as stock from './stock.js';
+import * as tune from './tune.js';
+import * as fast from './fast.js';
 
 
 const $ = s => document.querySelector(s);
@@ -98,6 +102,8 @@ function tab(name) {
   if (name === 'backups') renderBackups();
   if (name === 'logs') renderLogs();
   if (name === 'flash') renderGate();
+  if (name === 'stock') renderStock();
+  if (name === 'tune') renderTune();
 }
 $$('.rail button').forEach(b => { b.onclick = () => tab(b.dataset.tab); });
 
@@ -136,8 +142,19 @@ async function run(name, railTab, fn, {quiet = false} = {}) {
 }
 const quietly = p => p?.catch?.(() => {});
 
+/** Served from this machine: Flash is always shown and needs no backup first. */
+const DEV = ['localhost', '127.0.0.1'].includes(location.hostname);
+
 function syncButtons() {
   const b = !!S.busy, up = !!S.bus;
+  // Live, Read and Flash appear once an ECM is identified; Flash always does on this machine
+  const known = !!S.ecm, dev = DEV;
+  for (const t of ['live', 'read', 'flash', 'tune']) {
+    const btn = $(`.rail button[data-tab="${t}"]`);
+    // Tune is for the TL 3.7 only
+    btn.hidden = t === 'tune' ? !dev && S.ecm?.fam?.prefix !== '37805-RK2' : !known && !(dev && t === 'flash');
+    if (btn.hidden && btn.hasAttribute('aria-current') && !S.busy) tab('ecm');
+  }
   $('#btnAdapter').disabled = b;
   $('#btnAdapter').classList.toggle('ghost', up);
   $('#btnIdentify').disabled = b || !up;
@@ -145,6 +162,7 @@ function syncButtons() {
   $('#btnReadStop').disabled = S.busy !== 'read';
   $('#btnLive').disabled = (b && S.busy !== 'live') || !up;
   $$('.preset').forEach(p => { p.disabled = b; });
+  $('#btnTuneCar').disabled = b || !up || !S.ecm?.fam?.level41 || S.ecm?.recovery;
   renderGate();
 }
 
@@ -199,7 +217,7 @@ navigator.usb?.addEventListener('disconnect', e => { if (S.bus && e.device === S
 function dropBus(why) {
   S.live.bus = null; S.live.answer = undefined;
   if (S.bus) S.bus.running = false;
-  S.bus = null; S.ecm = null;
+  S.bus = null; S.ecm = null; S.car = null; TU.live = false;
   renderImage();
   chip('#chipAdapter', '', 'Adapter'); chip('#chipEcm', '', 'ECM');  $('#btnAdapter').textContent = 'Connect adapter';
   setKv('#link', ['—', '—', '—', '—']);
@@ -242,10 +260,12 @@ async function identify() {
   const recovery = await rk.inRecovery(t, items);
   const fam = rk.family(v);
   S.ecm = {ecu: found.ecu, version: v, vin, hw, recovery, fam};
+  S.car = null; TU.live = false;
   S.live.bus = 'ok'; S.live.answer = v;           // it just answered: no need to wait for the next check
   items.forEach(i => log(`${hex(i.did, 4)} ${i.name}: ${i.text ?? i.note}`));
   if (recovery) log('recovery mode: the boot block is answering, not a program', 'er');
-  else if (fam && !fam.flash) log(`${fam.name}: identify only; reading and flashing are built for the TL 3.7 (RK2) and Civic 1.8 (RNA)`);
+  else if (fam && !fam.flash) log(fam.level41 ? `${fam.name}: reads and backups use its read key (algorithm 0x${hex(fam.level41.alg)}); flashing is only enabled for the TL 3.7 (RK2) and Civic 1.8 (RNA)`
+    : `${fam.name}: identify only; no read key is known for this ECM`);
 
   const plate = $('#plate');
   $('#plPn').textContent = v || 'No version';
@@ -344,13 +364,20 @@ $('#tiles').onclick = e => {
 };
 
 $('#btnLive').onclick = () => {
-  if (S.busy === 'live') { S.liveStop = true; $('#btnLive').textContent = 'Stopping…'; return; }
+  if (S.busy === 'live') {
+    // a second click saves at once: the loop can be waiting on a frame the adapter cannot send
+    if (S.liveStop) liveSave();
+    S.liveStop = true;
+    $('#btnLive').textContent = 'Stopping…';
+    return;
+  }
   if (!S.bus || !S.ecm) return toast('Identify the ECM first.');
   const record = $('#liveRec').checked;
   const internal = $('#liveMem').checked;
   S.liveStop = false;
   S.liveRows = [];
   S.liveLast = {};
+  S.liveMeta = null;
   $('#btnLiveSave').hidden = true;
   quietly(run('live', 'live', async () => {
     $('#btnLive').textContent = 'Stop';
@@ -365,9 +392,9 @@ $('#btnLive').onclick = () => {
         memory: internal ? {values: live.memFor(S.ecm.version), unlock: () => rk.unlock41(t, S.ecm.fam?.level41, log)} : null,
         stop: () => S.liveStop || !S.bus,
         log,
-        onStart: (c, src) => { cols = c; source = src; liveTiles(c); },
+        onStart: (c, src) => { cols = c; source = src; S.liveMeta = {cols: c, source: src}; liveTiles(c); },
         onRound: (t1, latest) => {
-          last = latest; secs = t1;
+          last = latest; secs = t1; S.liveSecs = t1;
           if (record && S.liveRows.length < 500000) S.liveRows.push([t1, {...latest}]);
           if (q) return;
           q = true;
@@ -385,25 +412,134 @@ $('#btnLive').onclick = () => {
       $('#liveRec').disabled = false;
       $('#liveMem').disabled = false;
       S.liveCols = cols;
-      if (record && S.liveRows.length) {
-        const rows = S.liveRows.length;
-        try {
-          S.lastLog = await saveLog({when: new Date().toISOString(), version: S.ecm?.version || '', vin: S.ecm?.vin || '',
-            ecu: S.ecm?.ecu, source, seconds: secs, rows, columns: cols, csv: live.csv(cols, S.liveRows)});
-          $('#btnLiveSave').hidden = false;
-          $('#liveNote').textContent = `Stopped · ${rows.toLocaleString()} rows saved to Logs`;
-          log(`live: stopped, ${rows} rows saved to Logs`);
-        } catch (e) {
-          $('#liveNote').textContent = 'Stopped · the recording could not be saved: ' + e.message;
-          log('live: recording not saved: ' + e.message, 'er');
-        }
-        S.liveRows = [];
-      } else $('#liveNote').textContent = 'Stopped.';
+      if (record && S.liveRows.length) await liveSave();
+      else if (!S.lastLogSaved) $('#liveNote').textContent = 'Stopped.';
+      S.lastLogSaved = false;
     }
   }));
 };
 
+/** Saves the rows recorded so far to Logs and empties the recording. */
+async function liveSave() {
+  const all = S.liveRows, m = S.liveMeta;
+  if (!all.length || !m) return;
+  S.liveRows = [];
+  S.lastLogSaved = true;
+  try {
+    S.lastLog = await saveLog({when: new Date().toISOString(), version: S.ecm?.version || '', vin: S.ecm?.vin || '',
+      ecu: S.ecm?.ecu, source: m.source, seconds: S.liveSecs || 0, rows: all.length, columns: m.cols, csv: live.csv(m.cols, all)});
+    $('#btnLiveSave').hidden = false;
+    $('#liveNote').textContent = `Stopped · ${all.length.toLocaleString()} rows saved to Logs`;
+    log(`live: stopped, ${all.length} rows saved to Logs`);
+  } catch (e) {
+    $('#liveNote').textContent = 'Stopped · the recording could not be saved: ' + e.message;
+    log('live: recording not saved: ' + e.message, 'er');
+  }
+}
+
 $('#btnLiveSave').onclick = () => { tab('logs'); if (S.lastLog) openLog(S.lastLog); };
+
+// ---------------------------------------------------------------- stock files
+
+const SYSTEMS = {engine: s => /PGM-FI/.test(s), trans: s => /A\/T|CVT|TCM|DCT/.test(s) && !/PGM-FI/.test(s)};
+let SK = null;   // {index, catalog, models: {model: Set(years)}}
+
+async function stockReady() {
+  if (SK) return SK;
+  $('#skList').innerHTML = '<p class="note">Loading the catalogue…</p>';
+  const [index, catalog] = await Promise.all([stock.loadIndex(), stock.loadCatalog()]);
+  const models = {};
+  for (const p of catalog) (models[p.model] ||= new Set()).add(p.year);
+  SK = {index, catalog, models};
+  const files = index.families.reduce((n, f) => n + f.files.length, 0);
+  $('#skIntro').textContent = `${files.toLocaleString()} of Honda's original rewrite files in ${index.families.length} families, with Honda's own catalogue of ${catalog.length.toLocaleString()} programs. Find one by VIN, by car, or by part number.`;
+  $('#skModel').innerHTML = '<option value="">Any model</option>' + Object.keys(models).sort().map(m => `<option>${esc(m)}</option>`).join('');
+  fillYears();
+  return SK;
+}
+
+function fillYears() {
+  const m = $('#skModel').value, ys = m ? [...SK.models[m]] : [...new Set(SK.catalog.map(p => p.year))];
+  const keep = $('#skYear').value;
+  $('#skYear').innerHTML = '<option value="">Any year</option>' + ys.filter(Boolean).sort((a, b) => b - a).map(y => `<option>${y}</option>`).join('');
+  if (ys.includes(+keep)) $('#skYear').value = keep;
+}
+
+async function renderStock() {
+  try { await stockReady(); }
+  catch (e) { $('#skList').innerHTML = `<p class="note">The stock files did not load (${esc(e.message)}).</p>`; return; }
+  const model = $('#skModel').value, year = +$('#skYear').value || 0, sys = $('#skSys').value;
+  const q = $('#skQ').value.trim().toUpperCase(), engine = $('#skVin').dataset.engine || '';
+  const vinTrans = $('#skVin').dataset.trans || '', vinPetrol = $('#skVin').dataset.fuel === 'petrol';
+  const ver = (S.ecm?.version || '').replace(/[\0 .]+$/, '');
+  const fits = p => !!ver && (p.updates.includes(ver) || p.id === ver);
+  let rows = SK.catalog.filter(p => (!model || p.model === model) && (!year || p.year === year)
+    && (!sys || p.systems.some(SYSTEMS[sys])) && (!q || p.id.includes(q) || p.file.toUpperCase().includes(q))
+    && (!engine || !p.engine || p.engine === engine)
+    && (!vinTrans || !p.trans || (vinTrans === 'MT') === (p.trans === 'MT'))
+    && (!vinPetrol || !p.systems.length || p.systems.some(x => !/Diesel/.test(x))));
+  // files that are in the packs but not in Honda's catalogue still turn up by part number
+  const listed = new Set(SK.catalog.map(p => p.id)), extra = [];
+  if (q.length >= 4)
+    for (const [v, [fam, f]] of SK.index.byVersion) if (!listed.has(v) && v.includes(q)) extra.push({id: v, year: 0, model: '', engine: '', trans: '', emission: '', systems: [], fixes: '', file: f.file, updates: f.versions.slice(0, -1)});
+  const exact = p => !!engine && p.engine === engine;
+  rows = rows.concat(extra).sort((a, b) => fits(b) - fits(a) || exact(b) - exact(a) || b.year - a.year || b.id.localeCompare(a.id));
+  const shown = rows.slice(0, 200);
+  $('#skCount').textContent = !model && !year && !q && !engine && !ver ? 'Pick a model and year, enter a VIN, or type a part number.'
+    : `${rows.length.toLocaleString()} program${rows.length === 1 ? '' : 's'}${rows.length > 200 ? ', first 200 shown' : ''}${ver ? ` · rows that update this ECM (${ver}) come first` : ''}.`;
+  if (!model && !year && !q && !engine && !ver) { $('#skList').innerHTML = ''; return; }
+  $('#skList').innerHTML = shown.map(p => {
+    const have = SK.index.byVersion.get(p.id), sysTxt = p.systems.join(', ');
+    return `<div class="skrow${fits(p) ? ' fit' : ''}">
+      <div><b>${esc(p.id)}</b>${sysTxt ? `<span class="chip2">${esc(sysTxt)}</span>` : ''}
+        <small>${[p.year || '', p.model, p.engine, p.trans, p.emission, p.updates.length ? `updates ${p.updates.length} version${p.updates.length === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc).join(' · ')}${fits(p) ? ' · <b style="font-size:13px">updates this ECM</b>' : ''}</small>
+        ${p.fixes ? `<div class="fix" title="Click to show all">${esc(p.fixes)}</div>` : ''}</div>
+      <div class="btns">${have ? `<button class="px sm" data-use="${esc(p.id)}">Use</button><button class="px sm ghost" data-save="${esc(p.id)}">Save .rwd</button>` : '<span class="na">Not in the stock set</span>'}</div></div>`;
+  }).join('') || '<p class="note">Nothing matches.</p>';
+}
+
+const clearVin = () => { const v = $('#skVin').dataset; v.engine = v.trans = v.fuel = ''; };
+$('#skModel').onchange = () => { fillYears(); clearVin(); renderStock(); };
+$('#skYear').onchange = () => { clearVin(); renderStock(); };
+$('#skSys').onchange = () => renderStock();
+$('#skQ').oninput = () => renderStock();
+$('#skVinForm').onsubmit = async e => {
+  e.preventDefault();
+  const vin = $('#skVin').value.trim().toUpperCase();
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) return toast('A VIN is 17 letters and digits (no I, O or Q).');
+  $('#skVinNote').textContent = 'Asking NHTSA…';
+  try {
+    await stockReady();
+    const r = await fetch(`https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${vin}?format=json`);
+    const v = (await r.json()).Results[0];
+    const model = Object.keys(SK.models).find(m => m.toLowerCase() === String(v.Model).toLowerCase());
+    if (!/HONDA|ACURA/i.test(v.Make) || !model) {
+      $('#skVinNote').textContent = `${v.ModelYear || ''} ${v.Make || ''} ${v.Model || ''}: not a model Honda's catalogue covers.`.trim();
+      return;
+    }
+    $('#skModel').value = model; fillYears();
+    $('#skYear').value = v.ModelYear;
+    Object.assign($('#skVin').dataset, {engine: v.EngineModel || '', trans: /manual/i.test(v.TransmissionStyle) ? 'MT' : v.TransmissionStyle ? 'AT' : '',
+      fuel: /gasoline/i.test(v.FuelTypePrimary) ? 'petrol' : ''});
+    $('#skVinNote').textContent = `${v.ModelYear} ${v.Make} ${v.Model}${v.Trim ? ' ' + v.Trim : ''}${v.EngineModel ? ' · engine ' + v.EngineModel : ''}${v.TransmissionStyle ? ' · ' + v.TransmissionStyle : ''}`;
+    renderStock();
+  } catch (err) { $('#skVinNote').textContent = 'The VIN lookup failed: ' + err.message; }
+};
+$('#skList').onclick = async e => {
+  const fix = e.target.closest('.fix');
+  if (fix) return fix.classList.toggle('open');
+  const b = e.target.closest('[data-use],[data-save]');
+  if (!b || S.busy) return;
+  const [fam, entry] = SK.index.byVersion.get(b.dataset.use || b.dataset.save);
+  const label = b.textContent;
+  b.disabled = true;
+  try {
+    const rwd = await stock.rebuild(fam, entry, f => { b.textContent = Math.round(f * 100) + ' %'; });
+    if (b.dataset.save) download(new Blob([rwd]), entry.file);
+    else { await openFile(new File([rwd], entry.file)); tab('flash'); }
+  } catch (err) { toast(err.message); log(err.message, 'er'); }
+  finally { b.disabled = false; b.textContent = label; }
+};
 
 // ---------------------------------------------------------------- logs
 
@@ -649,8 +785,10 @@ async function openFile(f) {
     toast(e.message);
   }
   $('#flashResult').hidden = true;
+  TU.s = null;
   renderImage();
   renderGate();
+  renderTune();
 }
 
 function renderImage() {
@@ -692,7 +830,8 @@ async function renderGate() {
     if (!recovery && ecm.fam && !ecm.fam.flash) add(false, 'Supported family', `${ecm.fam.name}: flashing is built for the TL 3.7 (RK2) and Civic 1.8 (RNA)`);
     if (!recovery) {
       const b = await backupFor(ecm.ecu, ecm.vin, ecm.fam?.readEnd);
-      add(!!b, 'Backup of this ECM', b ? `${new Date(b.when).toLocaleString()} · ${b.version}` : `No full read of ${ecm.vin ? 'VIN ' + ecm.vin : 'this ECM'} yet (about 9 min)`,
+      add(!!b || DEV, 'Backup of this ECM', b ? `${new Date(b.when).toLocaleString()} · ${b.version}`
+        : DEV ? 'skipped: dev build (served from this machine)' : `No full read of ${ecm.vin ? 'VIN ' + ecm.vin : 'this ECM'} yet (about 9 min)`,
         b || S.busy ? '' : '<button class="px sm ghost" id="btnBackupNow">Read backup now</button>');
     }
   }
@@ -722,7 +861,7 @@ async function renderReady() {
     !ecm ? ['', 'Supported for flashing', 'Checked after identify']
       : ecm.recovery || ecm.fam?.flash ? ['ok', 'Supported for flashing', ecm.recovery ? 'recovery mode' : ecm.fam.name] : ['bad', 'Supported for flashing', ecm.fam?.name || 'unknown family'],
     !ecm ? ['', 'Backup of this ECM', 'Checked after identify']
-      : b || ecm.recovery ? ['ok', 'Backup of this ECM', b ? new Date(b.when).toLocaleString() : 'not needed in recovery'] : ['bad', 'Backup of this ECM', 'Read → Whole ECM'],
+      : b || ecm.recovery || DEV ? ['ok', 'Backup of this ECM', b ? new Date(b.when).toLocaleString() : ecm.recovery ? 'not needed in recovery' : 'skipped: dev build'] : ['bad', 'Backup of this ECM', 'Read → Whole ECM'],
     S.img && !S.img.problems.length ? ['ok', 'File loaded', S.img.installs]
       : S.img ? ['bad', 'File loaded', 'the file was refused'] : ['', 'File loaded', 'Flash → drop a file'],
   ];
@@ -829,14 +968,22 @@ function startFlash() {
     const t = new IsoTp(S.bus, S.ecm.ecu, trace);
     const prog = meter('f');
     try {
-      const r = await rk.flash(t, img, {recovery, log, progress: prog, step: s => {
+      const step = s => {
         current = s; stage(s);
         if (s === 'write') {
           $('#flashProg .pbar').classList.add('run');
           S.progLine = log('writing 0.0 %', 'prog');
         } else S.progLine = null;
-      }});
+      };
+      const quick = !recovery && img.plain.length === rk.APP_SIZE && !!S.ecm.fam?.level41 && await fast.present(t);
+      const r = quick ? await fastFlash(t, img, step, prog) : await rk.flash(t, img, {recovery, log, progress: prog, step});
       $('#flashProg .pbar').classList.remove('run');
+      if (r.same) {
+        $$('.stage').forEach(el => { el.className = 'stage done'; });
+        $('#fDone').textContent = 'Nothing to write';
+        result('#flashResult', true, 'Already up to date', 'The ECM already holds exactly this file.');
+        return;
+      }
       current = 'confirm'; stage('confirm');
       if (!r.restarting) toast('Cycle ECM power now (off, then on). Waiting up to a minute for its version.');
       $('#fDone').textContent = r.restarting ? 'ECM restarting, waiting for its version' : 'Cycle ECM power, waiting for its version';
@@ -847,6 +994,7 @@ function startFlash() {
       $('#plPn').textContent = v; chip('#chipEcm', 'ok', v);
       $('#fDone').textContent = 'Complete';
       result('#flashResult', true, 'Flash complete', `The ECM reports <b>${esc(v)}</b>.`);
+      S.car = {plain: img.plain, sums: sumsOf(img.plain)};
       log('ECM flash complete: ' + v, 'ok');
     } catch (e) {
       S.progLine = null;
@@ -858,12 +1006,285 @@ function startFlash() {
   }));
 }
 
+const sumsOf = plain => bytes(plain.subarray(0x3fff8, 0x40000)) + ' ' + bytes(plain.subarray(rk.APP_SIZE - 8));
+
+/** The program the ECM holds, by fast read; reused while the ECM's checksum words stay the same. Needs the level 41 unlock. */
+async function carImage(t, progress) {
+  const sums = bytes(await fast.raw(t, 0x5fff8, 8)) + ' ' + bytes(await fast.raw(t, rk.FLASH_END - 8, 8));
+  if (S.car?.sums === sums) return S.car.plain;
+  log('reading the program the ECM holds');
+  const t0 = performance.now(), plain = await fast.read(t, rk.APP_BASE, rk.FLASH_END, {progress});
+  log(`read ${kb(plain.length)} in ${dur((performance.now() - t0) / 1000)}`);
+  S.car = {plain, sums};
+  return plain;
+}
+
+/** Writes only the flash blocks that differ from what the ECM holds. */
+async function fastFlash(t, img, step, prog) {
+  step('check');
+  log('the running program carries the fast flasher');
+  step('unlock');
+  await rk.unlock41(t, S.ecm.fam.level41, log);
+  const car = await carImage(t, (d, n) => { $('#fDone').textContent = `Reading the ECM ${(d / n * 100).toFixed(0)} %`; $('#flashProg .pbar i').style.width = d / n * 100 + '%'; });
+  $('#flashProg .pbar i').style.width = '0';
+  const p = await fast.write(t, img.plain, car, {log, step, progress: (d, n) => prog(d * fast.PAGE, n * fast.PAGE)});
+  if (!p) return {same: true};
+  step('restart');
+  return {restarting: await rk.restart(t, log)};
+}
+
 function result(sel, ok, title, html) {
   const b = $(sel);
   b.hidden = false;
   b.className = 'result' + (ok ? '' : ' bad');
   b.innerHTML = `<h3>${esc(title)}</h3><p>${html}</p>`;
 }
+
+// ---------------------------------------------------------------- tune
+
+const deg = v => `${v.toFixed(1)}°`, pct = v => `${v} %`, rpm = v => `${v.toLocaleString()} rpm`;
+const MODE_NAMES = {off: 'Off', sport: 'In Sport', always: 'Always'};
+/** The stage a value is closest to. */
+const stageOf = (stages, v) => stages.reduce((best, st, i) => Math.abs(st[0] - v) < Math.abs(stages[best][0] - v) ? i : best, 0);
+const STAGED = {};
+const TUNE_CARDS = [
+  {title: 'Pops and bangs', mode: 'popsMode', about: 'Crackles from the exhaust when you lift off the throttle.',
+    presets: {Mild: {popsDeg: -6, popsFrom: 2000, popsTo: 6900, popsCols: 1}, Medium: {popsDeg: -10, popsFrom: 1300, popsTo: 6900, popsCols: 2},
+      Loud: {popsDeg: -15, popsFrom: 500, popsTo: 6900, popsCols: 2}},
+    rows: [
+      ['popsDeg', 'Loudness', null, '', false, [[-6, 'Quiet'], [-10, 'Medium'], [-15, 'Loud']]],
+      ['popsFrom', 'Starts at', rpm, 'No pops below this engine speed.'],
+      ['popsTo', 'Stops at', rpm, 'No pops above this engine speed.'],
+      ['popsCols', 'Light throttle', v => v === 1 ? 'Off' : 'On', 'On: pops carry on while you barely touch the pedal. Off: only with your foot fully off.'],
+    ]},
+  {title: 'Ignition cut shifts', mode: 'cutMode', about: 'A pop from the exhaust on each upshift, when you are on the throttle.',
+    presets: {Soft: {windowMs: 100, retardDeg: 4, igniterDeg: -5, limitDeg: -5}, Medium: {windowMs: 160, retardDeg: 8, igniterDeg: -10, limitDeg: -5},
+      Hard: {windowMs: 220, retardDeg: 12, igniterDeg: -15, limitDeg: -10}},
+    rows: [
+      ['pedalPct12', 'Throttle needed, 1st to 2nd', pct, 'Below this much pedal the shift stays quiet.'],
+      ['pedalPct', 'Throttle needed, other shifts', pct, ''],
+      ['windowMs', 'Length', null, 'How long the pop can last. It ends sooner if the shift finishes first.', false, [[100, 'Short'], [160, 'Medium'], [220, 'Long']]],
+      ['retardDeg', 'Strength', null, 'How much the engine is held back during the shift. More is louder and feels firmer.', false, [[4, 'Soft'], [8, 'Medium'], [12, 'Hard']]],
+      ['igniterDeg', 'Bang timing', deg, 'Spark of the cylinder that sets off the bang. Further right is later and louder.', true],
+      ['limitDeg', 'Latest spark allowed', deg, 'The other cylinders never fire later than this during the shift.', true],
+    ]},
+];
+/** Spark angles: the slider runs from 0° on the left to the latest spark on the right. */
+const LATER = new Set(['popsDeg', 'limitDeg', 'igniterDeg']);
+const TUNE_IMAGE = 'tune/rk2-a960-adjustable.bin.gz';
+const TU = {s: null, dirty: false, writing: null, live: false, sending: null, queued: false, ref: null, refP: null};
+
+/** KeiFlash's own adjustable image: the only build Tune edits and tunes live. */
+function tuneRef() {
+  return TU.refP ||= (async () => {
+    const r = await fetch(TUNE_IMAGE);
+    if (!r.ok) throw new Error(`the built-in A960 image did not load (HTTP ${r.status})`);
+    const img = await rk.loadImage(TUNE_IMAGE.split('/').pop().replace(/\.gz$/, ''), await r.arrayBuffer());
+    TU.ref = {plain: img.plain.slice(), sha: img.sha, img};
+    return TU.ref;
+  })().catch(e => { TU.refP = null; log('tune: ' + e.message, 'er'); throw e; });
+}
+
+/** Puts a fresh copy of the built-in image in Flash and Tune. */
+async function tuneBuiltIn() {
+  const ref = await tuneRef();
+  if (S.busy) return;
+  S.img = {...ref.img, plain: ref.plain.slice(), notes: [], problems: []};
+  await rk.setPlain(S.img, S.img.plain);
+  TU.s = null;
+  log(`tune: loaded the built-in A960 image (${S.img.installs})`, 'ok');
+  renderImage(); renderGate(); renderTune();
+}
+
+/** Shows the loaded file's settings as sliders, or says what file is needed. */
+function renderTune() {
+  const img = S.img;
+  if (!TU.ref) quietly(tuneRef().then(() => (S.img ? renderTune() : tuneBuiltIn())));
+  const ours = !!img && !!TU.ref && img.kind === 'bin' && tune.sameBuild(img.plain, TU.ref.plain);
+  const s = ours ? tune.read(img.plain) : null;
+  $('#tuBody').hidden = $('#tuTools').hidden = !s;
+  $('#tuEmpty').hidden = !!s;
+  if (!s) {
+    TU.s = null;
+    $('#tuEmptyIcon').innerHTML = icon('tune');
+    $('#tuEmptyText').textContent = !TU.ref || !img ? 'Loading the built-in A960 image…'
+      : `${img.name} is not KeiFlash's own tuning image, or has been changed since. Tune only works on that image, so a change made elsewhere is never overwritten.`;
+    $('#btnTuneOpen').hidden = !TU.ref;
+    $('#tuNote').textContent = 'Pops and ignition cut shift settings.';
+    return;
+  }
+  if (!TU.s) { TU.s = s; TU.dirty = false; }
+  $('#tuNote').textContent = `Pops and ignition cut shift settings of ${img.name}.`;
+  const row = rows => rows.map(([k, label, , hint, , stages]) => { const [lo, hi, step] = tune.RANGES[k], f = LATER.has(k); return `<div class="srow${stages ? ' staged' : ''}">
+      <label for="tu-${k}">${label}</label><output id="tuo-${k}" for="tu-${k}"></output>
+      ${stages ? `<input type="range" id="tu-${k}" data-k="${k}" min="0" max="${stages.length - 1}" step="1">`
+        : `<input type="range" id="tu-${k}" data-k="${k}" min="${f ? -hi : lo}" max="${f ? -lo : hi}" step="${step}">`}
+      ${hint ? `<small>${hint}</small>` : ''}</div>`; }).join('');
+  $('#tuBody').innerHTML = TUNE_CARDS.map(c => `<div class="card${TU.s[c.mode] === 'off' ? ' off' : ''}" data-card="${c.mode}">
+    <div class="tunehead"><h3>${c.title}</h3><div class="seg" role="group" aria-label="${c.title}: when">${tune.MODES.map(m =>
+      `<button data-mode="${c.mode}" data-v="${m}" aria-pressed="${TU.s[c.mode] === m}">${MODE_NAMES[m]}</button>`).join('')}</div></div>
+    <p class="note tuneabout">${c.about}</p>
+    <div class="chipsrow"><span>Preset</span>${Object.keys(c.presets).map(n => `<button data-preset="${n}" data-card-of="${c.mode}">${n}</button>`).join('')}<i data-custom="${c.mode}">Custom</i></div>
+    ${row(c.rows.filter(r => !r[4]))}
+    ${c.rows.some(r => r[4]) ? `<details class="adv"><summary>Advanced</summary>${row(c.rows.filter(r => r[4]))}</details>` : ''}
+  </div>`).join('') + '<p class="note tunefoot" id="tuFoot"></p>';
+  tuneShow();
+}
+
+/** Readouts, slider fills and the footer line for the current settings. */
+function tuneShow() {
+  if (!TU.s || !$('#tuFoot')) return;
+  for (const c of TUNE_CARDS) {
+    $(`[data-card="${c.mode}"]`).classList.toggle('off', TU.s[c.mode] === 'off');
+    $$(`[data-mode="${c.mode}"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === TU.s[c.mode]));
+    const match = Object.entries(c.presets).find(([, p]) => Object.entries(p).every(([k, v]) => TU.s[k] === v))?.[0];
+    $$(`[data-card-of="${c.mode}"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.preset === match));
+    $(`[data-custom="${c.mode}"]`).hidden = !!match;
+    for (const [k, , fmt, , , stages] of c.rows) {
+      const el = $('#tu-' + k), [lo, hi] = tune.RANGES[k];
+      if (stages) {
+        const i = stageOf(stages, TU.s[k]);
+        el.value = i;
+        el.style.setProperty('--p', i / (stages.length - 1) * 100 + '%');
+        $('#tuo-' + k).textContent = stages[i][1];
+        continue;
+      }
+      const p = (TU.s[k] - lo) / (hi - lo);
+      el.value = LATER.has(k) ? -TU.s[k] : TU.s[k];
+      el.style.setProperty('--p', (LATER.has(k) ? 1 - p : p) * 100 + '%');
+      $('#tuo-' + k).textContent = fmt(TU.s[k]);
+    }
+  }
+  const live = TU.live && !!S.bus, foot = $('#tuFoot'), car = $('#btnTuneCar');
+  car.textContent = live ? 'Live: on' : 'Go live';
+  car.classList.toggle('ghost', !live);
+  foot.classList.toggle('dirty', TU.dirty && !live);
+  foot.textContent = live ? 'Live: the car runs these settings now and keeps them when it is switched off.'
+    : TU.dirty ? 'Changed in the loaded file. The car keeps its old settings until you go live or flash.'
+    : 'These are the settings in the file. Spark never goes later than −15°.';
+}
+
+/** Takes one changed value, keeps the rpm range in order, and writes the settings into the loaded file. */
+function tuneSet(k, v, commit) {
+  const s = {...TU.s, [k]: v};
+  if (k === 'popsFrom' && s.popsFrom > s.popsTo) s.popsTo = s.popsFrom;
+  if (k === 'popsTo' && s.popsTo < s.popsFrom) s.popsFrom = s.popsTo;
+  TU.s = tune.clamp(s);
+  TU.dirty = true;
+  tuneShow();
+  if (commit) tuneCommit();
+}
+
+/** Writes the settings into the loaded image, one write at a time. */
+function tuneWrite() {
+  const img = S.img, s = TU.s;
+  TU.writing = (TU.writing || Promise.resolve()).then(async () => {
+    if (S.img !== img || S.busy === 'flash') return;
+    try { await rk.setPlain(img, tune.write(img.plain, s)); } catch (e) { toast(e.message); log('tune: ' + e.message, 'er'); return; }
+    renderImage(); renderGate();
+  });
+  return TU.writing;
+}
+
+/** The ECM with its level 41 read access, asked again when it has lapsed. */
+async function tuneAsk(fn) {
+  const t = tp();
+  try { return await fn(t); }
+  catch (e) {
+    if (e.nrc !== 0x33) throw e;
+    await rk.unlock41(t, S.ecm.fam.level41);
+    return await fn(t);
+  }
+}
+
+/** Sends the current settings to the running ECM; changes made meanwhile go out in one more send. */
+function tuneLive() {
+  if (TU.sending) { TU.queued = true; return TU.sending; }
+  TU.sending = (async () => {
+    do {
+      TU.queued = false;
+      const s = TU.s;
+      try { await run('tune', 'tune', () => tuneAsk(t => tune.sendLive(t, s)), {quiet: true}); }
+      catch (e) { TU.live = false; toast('Live update stopped: ' + (e.message || e)); break; }
+      if (S.busy) { TU.live = false; toast('Live update stopped: the adapter is busy with another job.'); break; }
+    } while (TU.queued);
+    TU.sending = null;
+    tuneShow();
+  })();
+  return TU.sending;
+}
+
+/** A finished change: into the file, and to the car when live. */
+function tuneCommit() {
+  tuneWrite();
+  if (TU.live && S.bus) tuneLive();
+}
+
+for (const c of TUNE_CARDS) for (const r of c.rows) if (r[5]) STAGED[r[0]] = r[5];
+const slid = (e, commit) => {
+  const k = e.target.dataset.k;
+  if (k) tuneSet(k, STAGED[k] ? STAGED[k][+e.target.value][0] : LATER.has(k) ? -e.target.value : +e.target.value, commit);
+};
+$('#tuBody').addEventListener('input', e => slid(e, false));
+$('#tuBody').addEventListener('change', e => slid(e, true));
+$('#tuBody').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]'), p = e.target.closest('[data-preset]');
+  if (b) tuneSet(b.dataset.mode, b.dataset.v, true);
+  if (p) {
+    TU.s = tune.clamp({...TU.s, ...TUNE_CARDS.find(c => c.mode === p.dataset.cardOf).presets[p.dataset.preset]});
+    TU.dirty = true; tuneShow(); tuneCommit();
+  }
+});
+$('#btnTuneOpen').onclick = () => quietly(tuneBuiltIn());
+$('#btnTuneFlash').onclick = async () => { await TU.writing; tab('flash'); };
+$('#btnTuneDefaults').onclick = () => { TU.s = {...tune.DEFAULTS}; TU.dirty = true; tuneShow(); tuneCommit(); log('tune: default settings'); };
+$('#btnTuneSave').onclick = async () => {
+  await TU.writing;
+  download(new Blob([S.img.plain]), S.img.name.replace(/\.bin$/i, '').replace(/-tune-[\d-]+$/, '') + `-tune-${stamp()}.bin`);
+};
+/**
+ * True when the ECM runs KeiFlash's own tuning image. The first time for a car the whole
+ * program is read and compared; after that its live code and checksum words are.
+ */
+async function tuneGenuine(t) {
+  const ref = await tuneRef(), note = text => { const f = $('#tuFoot'); if (f) f.textContent = text; };
+  let code, block;
+  try {
+    code = await fast.raw(t, ...tune.CODE);
+    block = await fast.raw(t, tune.ADDRESS, tune.SIZE);
+  } catch (e) { if (e.nrc === 0x33) throw e; return false; }
+  const at = tune.CODE[0] - rk.APP_BASE;
+  if (code.some((x, i) => x !== ref.plain[at + i])) return false;
+  const flashed = ref.plain.slice();
+  flashed.set(block, tune.ADDRESS - rk.APP_BASE);
+  const known = JSON.parse(localStorage.getItem('kf-tune-checked') || '{}'), who = S.ecm.vin || 'ecu' + S.ecm.ecu;
+  if (known[who] === ref.sha && !S.car) {
+    const sums = bytes(await fast.raw(t, 0x5fff8, 8)) + ' ' + bytes(await fast.raw(t, rk.FLASH_END - 8, 8));
+    if (sums === sumsOf(rk.fixBoth(flashed).image)) return true;
+  }
+  note('Checking the program in the car…');
+  const car = await carImage(t, (d, n) => note(`Checking the program in the car… ${(d / n * 100).toFixed(0)} %`));
+  if (!tune.sameBuild(car, ref.plain)) return false;
+  known[who] = ref.sha;
+  localStorage.setItem('kf-tune-checked', JSON.stringify(known));
+  return true;
+}
+
+/** Go live: check the car runs our image, take over the settings it runs now, then send every change. */
+$('#btnTuneCar').onclick = () => {
+  if (TU.live) { TU.live = false; tuneShow(); log('tune: live updates off'); return; }
+  quietly(run('tune', 'tune', async () => {
+    try {
+      const ok = await tuneAsk(t => tuneGenuine(t));
+      if (!ok) throw new Error('The car is not running KeiFlash\'s tuning image, or its program was changed since. Live tuning stays off so nothing of yours is overwritten. Flash the image loaded here to use it.');
+      TU.s = await tuneAsk(t => tune.readLive(t));
+    } finally { tuneShow(); }
+    TU.live = true; TU.dirty = false;
+    tuneShow(); await tuneWrite();
+    log('tune: live, showing the settings the ECM is running', 'ok');
+    toast('Live. The sliders now show what the car is running.');
+  }));
+};
 
 // ---------------------------------------------------------------- backups
 
