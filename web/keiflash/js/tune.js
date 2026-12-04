@@ -1,5 +1,5 @@
 /**
- * @file Pops and ignition cut shift settings of a live-adjustable TL image
+ * @file Pops, ignition cut shift and speed limiter settings of a live-adjustable TL image
  * (built by tl-ecu's tools/annex_tune.py). The settings are two packed words.
  * A diagnostic request changes them while the engine runs, and the ECM keeps
  * them in battery-backed memory; the image holds the values it starts from
@@ -19,7 +19,7 @@ const LIVE = 0x4c;
 const RPM_MIN = 500, RPM_MAX = 6900, NO_TOP = 127;     // an rpm at either end of its slider means no limit on that side
 
 export const DEFAULTS = {popsMode: 'sport', popsDeg: -15, popsFrom: RPM_MIN, popsTo: RPM_MAX, popsCols: 2,
-  cutMode: 'sport', pedalPct: 35, pedalPct12: 55, windowMs: 160, retardDeg: 8, igniterDeg: -10, limitDeg: -5};
+  cutMode: 'sport', pedalPct: 35, pedalPct12: 55, windowMs: 160, retardDeg: 8, igniterDeg: -10, limitDeg: -5, limiterOff: true};
 
 /** Allowed range of each number: [lowest, highest, step]. */
 export const RANGES = {popsDeg: [FLOOR_DEG, 0, 0.5], popsFrom: [RPM_MIN, RPM_MAX, 100], popsTo: [RPM_MIN, RPM_MAX, 100], popsCols: [1, 2, 1],
@@ -32,6 +32,7 @@ export function clamp(s) {
   for (const [k, [lo, hi, step]] of Object.entries(RANGES)) o[k] = Math.min(hi, Math.max(lo, Math.round(o[k] / step) * step));
   if (o.popsFrom > o.popsTo) o.popsTo = o.popsFrom;
   for (const k of ['popsMode', 'cutMode']) if (!MODES.includes(o[k])) o[k] = 'off';
+  o.limiterOff = !!o.limiterOff;
   return o;
 }
 
@@ -41,7 +42,7 @@ export function words(settings) {
   const cut = MODES.indexOf(s.cutMode) | pedal(s.pedalPct) << 2 | pedal(s.pedalPct12) << 9
     | (s.windowMs / 10) << 16 | Math.round(s.retardDeg * 2) << 21 | late(s.igniterDeg) << 27;
   const pops = MODES.indexOf(s.popsMode) | late(s.popsDeg) << 2 | (s.popsFrom <= RPM_MIN ? 0 : s.popsFrom / 100) << 7
-    | (s.popsTo >= RPM_MAX ? NO_TOP : s.popsTo / 100) << 14 | (s.popsCols - 1) << 21 | late(s.limitDeg) << 22;
+    | (s.popsTo >= RPM_MAX ? NO_TOP : s.popsTo / 100) << 14 | (s.popsCols - 1) << 21 | late(s.limitDeg) << 22 | s.limiterOff << 27;
   return [cut >>> 0, pops >>> 0];
 }
 
@@ -52,7 +53,7 @@ export function fromWords(cut, pops) {
     cutMode: MODES[f(cut, 0, 2)], pedalPct: pct(f(cut, 2, 7)), pedalPct12: pct(f(cut, 9, 7)), windowMs: f(cut, 16, 5) * 10,
     retardDeg: f(cut, 21, 6) / 2, igniterDeg: -f(cut, 27, 5) / 2,
     popsMode: MODES[f(pops, 0, 2)], popsDeg: -f(pops, 2, 5) / 2, popsFrom: f(pops, 7, 7) * 100, popsTo: f(pops, 14, 7) * 100,
-    popsCols: f(pops, 21, 1) + 1, limitDeg: -f(pops, 22, 5) / 2});
+    popsCols: f(pops, 21, 1) + 1, limitDeg: -f(pops, 22, 5) / 2, limiterOff: !!f(pops, 27, 1)});
 }
 
 const view = b => new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -77,7 +78,8 @@ export const CODE = [0x1e1800, 0x800];
 /** True when two app images are the same build: equal everywhere but the settings words and the checksum words. */
 export function sameBuild(a, b) {
   if (a.length !== APP_SIZE || b.length !== APP_SIZE) return false;
-  const at = ADDRESS - APP_BASE, skip = i => (i >= at + 4 && i < at + SIZE) || i === 0x3fffa || i === 0x3fffb || i === APP_SIZE - 6 || i === APP_SIZE - 5;
+  const at = ADDRESS - APP_BASE;
+  const skip = i => (i >= at + 4 && i < at + SIZE) || i === 0x3fffa || i === 0x3fffb || i === APP_SIZE - 6 || i === APP_SIZE - 5;
   for (let i = 0; i < APP_SIZE; i++) if (a[i] !== b[i] && !skip(i)) return false;
   return true;
 }

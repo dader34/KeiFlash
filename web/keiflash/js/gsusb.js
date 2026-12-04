@@ -6,7 +6,7 @@
 export const DEVICES = [{vendorId: 0x1d50, productId: 0x606f}, {vendorId: 0x1209, productId: 0x2323}];
 const REQ = {HOST_FORMAT: 0, BITTIMING: 1, MODE: 2, BT_CONST: 4};
 const EFF = 0x80000000, ERR = 0x20000000, RX_ECHO = 0xffffffff;
-const IN_FLIGHT = 4;            // receive transfers kept queued, so replies are picked up without a gap
+const IN_FLIGHT = 16;           // receive transfers kept queued, so replies are picked up without a gap
 // Frames handed to the adapter before it confirms one as sent. Without this a
 // 2 kB transfer-data block (293 frames) overflows the adapter's queue, frames
 // are dropped silently and the ECM never answers.

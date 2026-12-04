@@ -1,10 +1,12 @@
 /**
  * @file Fast read and fast write for a TL program that carries the fast
  * flasher (tl-ecu's annex_read.py and annex_write.py): packed reads at bus
- * speed, and a write that erases and sends only the flash blocks that differ.
+ * speed, and a packed write of only the flash blocks that differ, told apart
+ * by sums the ECM reports (tl-ecu's annex_sums.py). Without those it writes
+ * the whole program.
  *
  * - Fast write needs the engine stopped; the ECM restarts into its boot block.
- * - `current` must be what the ECM holds: read it from the ECM first.
+ * - A `current` given to write must be what the ECM holds: read it from the ECM first.
  * - If a write fails after the erase, the boot block keeps answering: cycle
  *   ECM power and flash the file the normal way.
  */
@@ -13,6 +15,7 @@ import {APP_BASE, APP_SIZE, checksumOk} from './rk.js';
 
 export const PAGE = 0x800;
 const QUERY = [0x23, 0x4d, 0, 0, 0, 0, 0];
+const SUMS = 0x4b;
 const TRIGGER = [0x23, 0x5a, 0xa5, 0x46, 0x57, 0x52, 0x54];
 /** Erase blocks of the app area. */
 const BLOCKS = [[0x20000, 0x30000], [0x30000, 0x40000], [0x40000, 0x60000], [0x60000, 0x80000],
@@ -45,38 +48,87 @@ export function decode(stream) {
   return out;
 }
 
+/**
+ * A read request, asked again when frames of the reply were lost on the way in.
+ * The repeats ask the ECM to pace its reply.
+ */
+async function ask(tp, req, what, opts) {
+  for (let tries = 0; ; tries++) {
+    try { return await tp.must(req, what, opts); }
+    catch (e) {
+      if (e.nrc !== undefined || !(e instanceof UdsError) || tries >= 3) throw e;
+      await new Promise(r => setTimeout(r, 400));     // let the rest of the broken reply pass
+      tp.rxGap = 1;
+    }
+  }
+}
+
 /** Up to 0x800 bytes of flash in one request. Needs the level 41 unlock. */
 export async function raw(tp, addr, count) {
-  const r = await tp.must([0x23, 0x23, addr >>> 16 & 255, addr >>> 8 & 255, addr & 255, count >> 8, count & 255], 'fast read');
+  const r = await ask(tp, [0x23, 0x23, addr >>> 16 & 255, addr >>> 8 & 255, addr & 255, count >> 8, count & 255], 'fast read');
   if (r.length !== count + 1) throw new UdsError(`fast read at 0x${hex(addr, 6)} returned ${r.length - 1} of ${count} bytes`);
   return r.subarray(1);
 }
 
-/** Flash lo..hi by packed reads. Needs the level 41 unlock. `progress(done, total)`. */
+/** Flash lo..hi by packed reads; shorter when `stop()` turns true. Needs the level 41 unlock. `progress(done, total)`. */
 export async function read(tp, lo, hi, {progress, stop} = {}) {
   const out = new Uint8Array(hi - lo);
   let at = lo, keep = performance.now() + 2000;
   while (at < hi) {
-    if (stop?.()) throw new UdsError('read stopped');
+    if (stop?.()) { tp.rxGap = 0; return out.slice(0, at - lo); }
     if (performance.now() >= keep) { await tp.send([0x3e, 0x80]); keep = performance.now() + 2000; }
     const n = Math.min(hi - at, 0xffff);
-    const r = await tp.must([0x23, 0x2c, at >>> 16 & 255, at >>> 8 & 255, at & 255, n >> 8, n & 255], 'packed read', {timeout: 3000});
+    const r = await ask(tp, [0x23, 0x2c, at >>> 16 & 255, at >>> 8 & 255, at & 255, n >> 8, n & 255], 'packed read', {timeout: 3000});
     const data = decode(r.subarray(3)), said = r[1] << 8 | r[2];
     if (!said || data.length !== said || said > n) throw new UdsError(`packed read at 0x${hex(at, 6)}: the reply does not decode to its length`);
     out.set(data, at - lo);
     at += said;
     progress?.(at - lo, hi - lo);
   }
+  tp.rxGap = 0;
   return out;
 }
 
-/** Which blocks to erase and which pages to send: {erase: [[lo, hi]], write: [[addr, pageCount]], pages, blocks}. */
-export function plan(target, current) {
+/** The sum the ECM reports for a stretch of the program, as text. */
+export function blockSum(bytes) {
+  const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let a = 0, b = 0;
+  for (let i = 0; i < bytes.length; i += 4) { a = (a + d.getUint32(i)) >>> 0; b = (b + a) >>> 0; }
+  return hex(a, 8) + hex(b, 8);
+}
+const blankSums = {};
+const blankSum = size => blankSums[size] ||= blockSum(new Uint8Array(size).fill(0xff));
+
+/** The ECM's sum of each erase block, or null when the running program cannot give them. Needs the level 41 unlock. */
+export async function sums(tp) {
+  const out = [];
+  try {
+    for (const [lo, hi] of BLOCKS) {
+      const r = await ask(tp, [0x23, SUMS, lo >> 16, hi >> 16, 0, 0, 0], 'block sum', {timeout: 1000});
+      if (!r || r.length !== 10 || r[1] !== SUMS) return null;
+      out.push(blockText(r));
+    }
+  } catch (e) { return null; }
+  finally { tp.rxGap = 0; }
+  return out;
+}
+const blockText = r => hex((r[2] << 24 | r[3] << 16 | r[4] << 8 | r[5]) >>> 0, 8) + hex((r[6] << 24 | r[7] << 16 | r[8] << 8 | r[9]) >>> 0, 8);
+
+/**
+ * Which blocks to erase and which pages to send: {erase: [[lo, hi]], write: [[addr, pageCount]], pages, blocks, erased}.
+ * `current` is the program the ECM holds, `car` its block sums; with neither, every block.
+ * A block the ECM reports blank is written without an erase.
+ */
+export function plan(target, current, car) {
   const differs = ([lo, hi]) => { for (let i = lo - APP_BASE; i < hi - APP_BASE; i++) if (target[i] !== current[i]) return true; return false; };
-  const changed = BLOCKS.filter(b => !current || differs(b)), erase = [], write = [];
+  const same = ([lo, hi], i) => car ? car[i] === blockSum(target.subarray(lo - APP_BASE, hi - APP_BASE)) : !!current && !differs([lo, hi]);
+  const changed = BLOCKS.filter((b, i) => !same(b, i)), erase = [], write = [];
+  let wipe = changed.filter(b => !car || car[BLOCKS.indexOf(b)] !== blankSum(b[1] - b[0]));
+  if (!wipe.length) wipe = changed;                // always an erase, so a broken write restarts in the boot block
+  for (const [lo, hi] of wipe)
+    if (erase.length && erase[erase.length - 1][1] === lo) erase[erase.length - 1][1] = hi; else erase.push([lo, hi]);
   let pages = 0;
   for (const [lo, hi] of changed) {
-    if (erase.length && erase[erase.length - 1][1] === lo) erase[erase.length - 1][1] = hi; else erase.push([lo, hi]);
     for (let a = lo; a < hi; a += PAGE) {
       let blank = true;
       for (let i = a - APP_BASE; i < a - APP_BASE + PAGE; i++) if (target[i] !== 0xff) { blank = false; break; }
@@ -86,7 +138,7 @@ export function plan(target, current) {
       pages++;
     }
   }
-  return {erase, write, pages, blocks: changed.length};
+  return {erase, write, pages, blocks: changed.length, erased: wipe.length};
 }
 
 /** What the ECM's decoder makes of one page's stream; `image` is the app as flash holds it below the page. */
@@ -179,13 +231,13 @@ export class Packer {
  * The caller has the level 41 unlock and restarts the ECM afterwards.
  * `step(name)`: erase, write, verify; `progress(pagesDone, pages)`. Resolves to the plan, or null when nothing differs.
  */
-export async function write(tp, target, current, {log, step, progress} = {}) {
+export async function write(tp, target, current, {log, step, progress, car} = {}) {
   if (target.length !== APP_SIZE || !checksumOk(target)) throw new Error('fast write: the image is not a TL app image with balanced checksums');
   if (current && current.length !== APP_SIZE) throw new Error('fast write: the read of the ECM is not a whole app image');
-  const p = plan(target, current);
-  if (!p.erase.length) { log?.('fast write: the ECM already holds this image'); return null; }
+  const p = plan(target, current, car);
+  if (!p.blocks) { log?.('fast write: the ECM already holds this image'); return null; }
   const packer = new Packer(target);
-  log?.(`fast write: ${p.blocks} flash block(s), ${p.pages} page(s)`);
+  log?.(`fast write: ${p.blocks} of ${BLOCKS.length} flash blocks differ, ${p.erased} to erase, ${p.pages} page(s) to send`);
 
   await tp.send(TRIGGER);
   let up = false;

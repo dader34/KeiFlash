@@ -65,5 +65,26 @@ const done = await fast.write(tp, tgt, cur, {});
 check('fast write: flash ends up as the target', flash.every((x, i) => x === tgt[i]) && done.pages === 17);
 check('order: trigger, arm, erase, verify', seen.join() === 'trigger,arm,erase,verify', seen.join());
 check('same image: no trigger', await fast.write({send: async () => { throw new Error('sent'); }}, cur, cur, {}) === null);
+// block sums: what the ECM reports for each erase block
+const BL = [[0x20000, 0x30000], [0x30000, 0x40000], [0x40000, 0x60000], [0x60000, 0x80000], ...Array.from({length: 12}, (_, i) => [0x80000 + 0x20000 * i, 0xa0000 + 0x20000 * i])];
+const sumsOf = img => BL.map(([lo, hi]) => fast.blockSum(img.subarray(lo - APP_BASE, hi - APP_BASE)));
+check('block sum matches the ECM code', fast.blockSum(Uint8Array.from({length: 1024}, (_, i) => i & 255)) === '7F808100A5A66B80');
+const ps = fast.plan(tgt, null, sumsOf(cur));
+check('sums: the same plan as comparing the bytes', JSON.stringify(ps.erase) === JSON.stringify(p.erase) && ps.pages === p.pages && ps.blocks === 1);
+check('sums: same image, nothing to do', fast.plan(cur, null, sumsOf(cur)).blocks === 0);
+{
+  const car = cur.slice(); car.fill(0xff, 0x80000 - APP_BASE, 0xa0000 - APP_BASE);
+  const t2 = tgt.slice(); t2[0x80010 - APP_BASE] = 0x12;
+  const pb = fast.plan(fixBoth(t2).image, null, sumsOf(car));
+  check('sums: a blank block is written without an erase', pb.blocks === 2 && pb.erased === 1 && JSON.stringify(pb.erase) === JSON.stringify([[0x1e0000, 0x200000]]) && pb.write.some(w => w[0] === 0x80000), JSON.stringify(pb));
+  const only = car.slice(); only.fill(0xff);
+  check('sums: never a write without an erase', (pe => pe.blocks > 0 && pe.erased === pe.blocks)(fast.plan(tgt, null, sumsOf(only))));
+}
+{
+  const ecm = {must: async q => { const [a, b] = [q[2] << 16, q[3] << 16], s = fast.blockSum(cur.subarray(a - APP_BASE, b - APP_BASE));
+    return Uint8Array.from([0x63, 0x4b, ...s.match(/../g).map(x => parseInt(x, 16))]); }};
+  check('sums read from the ECM', JSON.stringify(await fast.sums(ecm)) === JSON.stringify(sumsOf(cur)));
+  check('an ECM without block sums: null', await fast.sums({must: async () => { const e = new Error('7F 23 31'); e.nrc = 0x31; throw e; }}) === null);
+}
 console.log(fail ? `${fail} failed` : 'all passed');
 process.exit(fail ? 1 : 0);

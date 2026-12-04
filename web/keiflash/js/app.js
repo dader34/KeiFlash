@@ -152,7 +152,7 @@ function syncButtons() {
   for (const t of ['live', 'read', 'flash', 'tune']) {
     const btn = $(`.rail button[data-tab="${t}"]`);
     // Tune is for the TL 3.7 only
-    btn.hidden = t === 'tune' ? !dev && S.ecm?.fam?.prefix !== '37805-RK2' : !known && !(dev && t === 'flash');
+    btn.hidden = t === 'tune' ? !dev && !tuneCar(S.ecm) : !known && !(dev && t === 'flash');
     if (btn.hidden && btn.hasAttribute('aria-current') && !S.busy) tab('ecm');
   }
   $('#btnAdapter').disabled = b;
@@ -282,6 +282,12 @@ async function identify() {
   renderPresets();
   renderImage();
   syncButtons();
+  if (tuneCar(S.ecm) && !recovery) {
+    const ecm = S.ecm;
+    ecm.tuned = await tuneInstalled(t).catch(() => false);
+    if (ecm.tuned) log('this ECM runs the KeiFlash custom tune', 'ok');
+    if (S.ecm === ecm) renderTune();
+  }
 }
 
 
@@ -735,7 +741,18 @@ async function readRange(r, {asBackup = false} = {}) {
   const t0 = performance.now();
   let res;
   try {
-    res = await rk.dump(t, r.start, r.end, {progress: meter('r'), stop: () => S.stop});
+    const opts = {progress: meter('r'), stop: () => S.stop};
+    if (await fast.present(t)) {
+      log('the running program carries the fast reader');
+      try {
+        const data = await fast.read(t, r.start, r.end, opts);
+        res = {data, stopped: data.length < r.end - r.start};
+      } catch (e) {
+        if (e.nrc === 0x33) throw e;
+        log(`fast read failed (${e.message}): reading the normal way`, 'er');
+      }
+    }
+    res ||= await rk.dump(t, r.start, r.end, opts);
   } finally {
     S.progLine = null;
     $('#readProg .pbar').classList.remove('run');
@@ -902,6 +919,21 @@ function watch() {
 }
 setInterval(watch, 2500);
 
+/** While Tune is live: reads the shift lever flags the tune acts on, a few times a second. */
+function leverWatch() {
+  const el = $('#tuSport'), on = TU.live && !!S.bus && !!S.ecm?.tuned;
+  if (!on) { el.hidden = true; return; }
+  if (S.busy || watchP) return;
+  watchP = (async () => {
+    const b = await rk.readMemory(tp(), 0x4000b145, 3);          // in D, (unused), in S
+    const s = b[2] !== 0, d = b[0] !== 0;
+    el.hidden = false;
+    el.className = 'sport' + (s ? ' on' : '');
+    el.textContent = s ? 'Shift lever: S. "In Sport" settings are active.' : `Shift lever: ${d ? 'D' : 'not in D or S'}. "In Sport" settings are waiting for S.`;
+  })().catch(() => { el.hidden = true; }).finally(() => { watchP = null; });
+}
+setInterval(leverWatch, 400);
+
 async function plugged() {
   const devs = await navigator.usb?.getDevices?.().catch(() => []) || [];
   S.live.plugged = devs.some(d => DEVICES.some(x => x.vendorId === d.vendorId && x.productId === d.productId));
@@ -975,6 +1007,7 @@ function startFlash() {
           S.progLine = log('writing 0.0 %', 'prog');
         } else S.progLine = null;
       };
+      // fast flash whenever the running program has the fast flasher
       const quick = !recovery && img.plain.length === rk.APP_SIZE && !!S.ecm.fam?.level41 && await fast.present(t);
       const r = quick ? await fastFlash(t, img, step, prog) : await rk.flash(t, img, {recovery, log, progress: prog, step});
       $('#flashProg .pbar').classList.remove('run');
@@ -995,6 +1028,14 @@ function startFlash() {
       $('#fDone').textContent = 'Complete';
       result('#flashResult', true, 'Flash complete', `The ECM reports <b>${esc(v)}</b>.`);
       S.car = {plain: img.plain, sums: sumsOf(img.plain)};
+      if (S.ecm && TU.ref) {
+        S.ecm.tuned = img.plain.length === rk.APP_SIZE && tune.sameBuild(img.plain, TU.ref.plain);
+        // the app wrote it, so later sessions need only the quick check before going live
+        const known = JSON.parse(localStorage.getItem('kf-tune-checked') || '{}'), who = S.ecm.vin || 'ecu' + S.ecm.ecu;
+        if (S.ecm.tuned) known[who] = TU.ref.sha; else delete known[who];
+        localStorage.setItem('kf-tune-checked', JSON.stringify(known));
+        TU.s = null; renderTune();
+      }
       log('ECM flash complete: ' + v, 'ok');
     } catch (e) {
       S.progLine = null;
@@ -1010,7 +1051,7 @@ const sumsOf = plain => bytes(plain.subarray(0x3fff8, 0x40000)) + ' ' + bytes(pl
 
 /** The program the ECM holds, by fast read; reused while the ECM's checksum words stay the same. Needs the level 41 unlock. */
 async function carImage(t, progress) {
-  const sums = bytes(await fast.raw(t, 0x5fff8, 8)) + ' ' + bytes(await fast.raw(t, rk.FLASH_END - 8, 8));
+  const sums = await carSums(t);
   if (S.car?.sums === sums) return S.car.plain;
   log('reading the program the ECM holds');
   const t0 = performance.now(), plain = await fast.read(t, rk.APP_BASE, rk.FLASH_END, {progress});
@@ -1019,15 +1060,18 @@ async function carImage(t, progress) {
   return plain;
 }
 
-/** Writes only the flash blocks that differ from what the ECM holds. */
+/** The ECM's two checksum words with their neighbours, as text. Needs the level 41 unlock. */
+const carSums = async t => bytes(await fast.raw(t, 0x5fff8, 8)) + ' ' + bytes(await fast.raw(t, rk.FLASH_END - 8, 8));
+
+/** Writes the flash blocks that differ, packed, through the fast flasher of the program the ECM is running. */
 async function fastFlash(t, img, step, prog) {
   step('check');
-  log('the running program carries the fast flasher');
   step('unlock');
   await rk.unlock41(t, S.ecm.fam.level41, log);
-  const car = await carImage(t, (d, n) => { $('#fDone').textContent = `Reading the ECM ${(d / n * 100).toFixed(0)} %`; $('#flashProg .pbar i').style.width = d / n * 100 + '%'; });
-  $('#flashProg .pbar i').style.width = '0';
-  const p = await fast.write(t, img.plain, car, {log, step, progress: (d, n) => prog(d * fast.PAGE, n * fast.PAGE)});
+  const car = await fast.sums(t);
+  log(car ? 'the ECM reported what each flash block holds: writing only the blocks that differ'
+    : 'the running program has the fast flasher but cannot tell what it holds: writing the whole file');
+  const p = await fast.write(t, img.plain, null, {car, log, step, progress: (d, n) => prog(d * fast.PAGE, n * fast.PAGE)});
   if (!p) return {same: true};
   step('restart');
   return {restarting: await rk.restart(t, log)};
@@ -1048,7 +1092,7 @@ const MODE_NAMES = {off: 'Off', sport: 'In Sport', always: 'Always'};
 const stageOf = (stages, v) => stages.reduce((best, st, i) => Math.abs(st[0] - v) < Math.abs(stages[best][0] - v) ? i : best, 0);
 const STAGED = {};
 const TUNE_CARDS = [
-  {title: 'Pops and bangs', mode: 'popsMode', about: 'Crackles from the exhaust when you lift off the throttle.',
+  {title: 'Pops and bangs', mode: 'popsMode', about: 'Crackles from the exhaust when you lift off the throttle. "In Sport" also covers Park.',
     presets: {Mild: {popsDeg: -6, popsFrom: 2000, popsTo: 6900, popsCols: 1}, Medium: {popsDeg: -10, popsFrom: 1300, popsTo: 6900, popsCols: 2},
       Loud: {popsDeg: -15, popsFrom: 500, popsTo: 6900, popsCols: 2}},
     rows: [
@@ -1071,13 +1115,17 @@ const TUNE_CARDS = [
 ];
 /** Spark angles: the slider runs from 0° on the left to the latest spark on the right. */
 const LATER = new Set(['popsDeg', 'limitDeg', 'igniterDeg']);
+/** True for an automatic TL 3.7 ECM: the manual ones (address 0x10, files A0xx and A1xx) run a different calibration. */
+function tuneCar(ecm) {
+  return ecm?.fam?.prefix === '37805-RK2' && ecm.ecu !== 0x10 && !/RK2-[AX][01]\d\d/.test(ecm.version || '');
+}
 const TUNE_IMAGE = 'tune/rk2-a960-adjustable.bin.gz';
 const TU = {s: null, dirty: false, writing: null, live: false, sending: null, queued: false, ref: null, refP: null};
 
 /** KeiFlash's own adjustable image: the only build Tune edits and tunes live. */
 function tuneRef() {
   return TU.refP ||= (async () => {
-    const r = await fetch(TUNE_IMAGE);
+    const r = await fetch(TUNE_IMAGE, {cache: 'no-cache'});      // always the current build, never a stale copy
     if (!r.ok) throw new Error(`the built-in A960 image did not load (HTTP ${r.status})`);
     const img = await rk.loadImage(TUNE_IMAGE.split('/').pop().replace(/\.gz$/, ''), await r.arrayBuffer());
     TU.ref = {plain: img.plain.slice(), sha: img.sha, img};
@@ -1088,7 +1136,7 @@ function tuneRef() {
 /** Puts a fresh copy of the built-in image in Flash and Tune. */
 async function tuneBuiltIn() {
   const ref = await tuneRef();
-  if (S.busy) return;
+  if (S.busy === 'flash') return;
   S.img = {...ref.img, plain: ref.plain.slice(), notes: [], problems: []};
   await rk.setPlain(S.img, S.img.plain);
   TU.s = null;
@@ -1096,10 +1144,34 @@ async function tuneBuiltIn() {
   renderImage(); renderGate(); renderTune();
 }
 
+/** True when the running program carries KeiFlash's live-settings code. A quick look; going live checks the whole program. */
+async function tuneInstalled(t) {
+  if (!await fast.present(t)) return false;
+  const ref = await tuneRef(), at = tune.CODE[0] - rk.APP_BASE;
+  await rk.unlock41(t, S.ecm.fam.level41);
+  const code = await fast.raw(t, ...tune.CODE);
+  return code.every((x, i) => x === ref.plain[at + i]);
+}
+
 /** Shows the loaded file's settings as sliders, or says what file is needed. */
 function renderTune() {
   const img = S.img;
-  if (!TU.ref) quietly(tuneRef().then(() => (S.img ? renderTune() : tuneBuiltIn())));
+  if (!TU.ref) quietly(tuneRef().then(() => renderTune()));
+  else if (!img && !TU.loading) {
+    TU.loading = true;
+    quietly(tuneBuiltIn().finally(() => { TU.loading = false; }));
+  }
+  // a connected car gets the sliders only once it runs the custom tune
+  const install = !!S.ecm && !S.ecm.recovery && S.ecm.tuned !== true;
+  $('#tuInstall').hidden = !install;
+  if (install) {
+    $('#tuBody').hidden = $('#tuTools').hidden = $('#tuEmpty').hidden = true;
+    $('#tuInstallIcon').innerHTML = icon('tune');
+    $('#tuInstallText').textContent = 'This car does not have the custom tune yet. Install it to set up pops and bangs and ignition cut shifts.';
+    $('#tuNote').textContent = 'Pops and ignition cut shift settings.';
+    $('#btnTuneInstall').disabled = !TU.ref || !!S.busy;
+    return;
+  }
   const ours = !!img && !!TU.ref && img.kind === 'bin' && tune.sameBuild(img.plain, TU.ref.plain);
   const s = ours ? tune.read(img.plain) : null;
   $('#tuBody').hidden = $('#tuTools').hidden = !s;
@@ -1127,7 +1199,10 @@ function renderTune() {
     <div class="chipsrow"><span>Preset</span>${Object.keys(c.presets).map(n => `<button data-preset="${n}" data-card-of="${c.mode}">${n}</button>`).join('')}<i data-custom="${c.mode}">Custom</i></div>
     ${row(c.rows.filter(r => !r[4]))}
     ${c.rows.some(r => r[4]) ? `<details class="adv"><summary>Advanced</summary>${row(c.rows.filter(r => r[4]))}</details>` : ''}
-  </div>`).join('') + '<p class="note tunefoot" id="tuFoot"></p>';
+  </div>`).join('') + `<div class="card wide">
+    <label class="tick"><input type="checkbox" id="tuLimiter"> Remove the speed limiter</label>
+    <p class="note tuneabout" id="tuLimiterNote"></p>
+  </div><p class="note tunefoot" id="tuFoot"></p>`;
   tuneShow();
 }
 
@@ -1155,6 +1230,8 @@ function tuneShow() {
       $('#tuo-' + k).textContent = fmt(TU.s[k]);
     }
   }
+  $('#tuLimiter').checked = TU.s.limiterOff;
+  $('#tuLimiterNote').textContent = TU.s.limiterOff ? 'No top speed limit.' : 'Stock: the engine is held back at about 129 mph (207 km/h).';
   const live = TU.live && !!S.bus, foot = $('#tuFoot'), car = $('#btnTuneCar');
   car.textContent = live ? 'Live: on' : 'Go live';
   car.classList.toggle('ghost', !live);
@@ -1225,8 +1302,11 @@ const slid = (e, commit) => {
   const k = e.target.dataset.k;
   if (k) tuneSet(k, STAGED[k] ? STAGED[k][+e.target.value][0] : LATER.has(k) ? -e.target.value : +e.target.value, commit);
 };
-$('#tuBody').addEventListener('input', e => slid(e, false));
-$('#tuBody').addEventListener('change', e => slid(e, true));
+$('#tuBody').addEventListener('input', e => { if (e.target.id !== 'tuLimiter') slid(e, false); });
+$('#tuBody').addEventListener('change', e => {
+  if (e.target.id !== 'tuLimiter') return slid(e, true);
+  tuneSet('limiterOff', e.target.checked, true);
+});
 $('#tuBody').addEventListener('click', e => {
   const b = e.target.closest('[data-mode]'), p = e.target.closest('[data-preset]');
   if (b) tuneSet(b.dataset.mode, b.dataset.v, true);
@@ -1236,6 +1316,7 @@ $('#tuBody').addEventListener('click', e => {
   }
 });
 $('#btnTuneOpen').onclick = () => quietly(tuneBuiltIn());
+$('#btnTuneInstall').onclick = () => quietly(tuneBuiltIn().then(() => tab('flash')));
 $('#btnTuneFlash').onclick = async () => { await TU.writing; tab('flash'); };
 $('#btnTuneDefaults').onclick = () => { TU.s = {...tune.DEFAULTS}; TU.dirty = true; tuneShow(); tuneCommit(); log('tune: default settings'); };
 $('#btnTuneSave').onclick = async () => {

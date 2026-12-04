@@ -7,9 +7,9 @@ const check = (what, ok, got = '') => { console.log((ok ? 'ok    ' : 'FAIL  ') +
 const hex = w => w.map(x => x.toString(16).padStart(8, '0')).join(' ');
 const same = (a, b) => Object.keys(tune.DEFAULTS).every(k => a[k] === b[k]);
 
-check('default words match the Python builder', hex(tune.words(tune.DEFAULTS)) === 'a2108cb5 02bfc079', hex(tune.words(tune.DEFAULTS)));
+check('default words match the Python builder', hex(tune.words(tune.DEFAULTS)) === 'a2108cb5 0abfc079', hex(tune.words(tune.DEFAULTS)));
 check('default words read back', same(tune.fromWords(...tune.words(tune.DEFAULTS)), tune.DEFAULTS));
-const other = {popsMode: 'always', popsDeg: -7.5, popsFrom: 1500, popsTo: 4500, popsCols: 1, cutMode: 'off', pedalPct: 20, pedalPct12: 100, windowMs: 250, retardDeg: 12.5, igniterDeg: -15, limitDeg: -12};
+const other = {popsMode: 'always', popsDeg: -7.5, popsFrom: 1500, popsTo: 4500, popsCols: 1, cutMode: 'off', pedalPct: 20, pedalPct12: 100, windowMs: 250, retardDeg: 12.5, igniterDeg: -15, limitDeg: -12, limiterOff: false};
 check('other settings read back', same(tune.fromWords(...tune.words(other)), other), JSON.stringify(tune.fromWords(...tune.words(other))));
 let odd = 0;
 for (let p = 0; p <= 100; p++) if (tune.fromWords(...tune.words({...tune.DEFAULTS, pedalPct: p, pedalPct12: 100 - p})).pedalPct !== p) odd++;
@@ -35,5 +35,10 @@ check('live send, then live read', same(await tune.readLive(tp), other));
 let threw = false;
 try { await tune.sendLive({request: async () => Uint8Array.from([0x63, 0x4c, 0, 0, 0, 0, 0, 0, 0, 0])}, other); } catch (e) { threw = true; }
 check('an ECM that does not hold the settings is an error', threw);
+{
+  const on = tune.words({...tune.DEFAULTS, limiterOff: false}), off = tune.words({...tune.DEFAULTS, limiterOff: true});
+  check('speed limiter: one bit of the pops word', on[0] === off[0] && (on[1] ^ off[1]) >>> 0 === 1 << 27
+    && tune.fromWords(...off).limiterOff === true && tune.fromWords(...on).limiterOff === false);
+}
 console.log(fail ? `${fail} failed` : 'all passed');
 process.exit(fail ? 1 : 0);
