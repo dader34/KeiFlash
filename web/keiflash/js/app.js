@@ -97,6 +97,7 @@ function download(blob, name) {
 // ---------------------------------------------------------------- tabs
 
 function tab(name) {
+  if (name === 'stock' && !DEV) name = 'ecm';
   $$('.rail button').forEach(b => b.dataset.tab === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $$('.tab').forEach(t => { t.hidden = t.id !== 'tab-' + name; });
   if (name === 'backups') renderBackups();
@@ -142,8 +143,9 @@ async function run(name, railTab, fn, {quiet = false} = {}) {
 }
 const quietly = p => p?.catch?.(() => {});
 
-/** Served from this machine: Flash is always shown and needs no backup first. */
+/** Served from this machine: Flash is always shown and needs no backup first, and Stock files exist. */
 const DEV = ['localhost', '127.0.0.1'].includes(location.hostname);
+$('.rail button[data-tab="stock"]').hidden = !DEV;
 
 function syncButtons() {
   const b = !!S.busy, up = !!S.bus;
@@ -158,6 +160,7 @@ function syncButtons() {
   $('#btnAdapter').disabled = b;
   $('#btnAdapter').classList.toggle('ghost', up);
   $('#btnIdentify').disabled = b || !up;
+  $('#btnCodes').disabled = b || !up || !S.ecm;
   $('#btnRead').disabled = b || !up || !S.ecm?.fam?.level41 || S.ecm?.recovery;
   $('#btnReadStop').disabled = S.busy !== 'read';
   $('#btnLive').disabled = (b && S.busy !== 'live') || !up;
@@ -244,6 +247,13 @@ function setKv(sel, vals) { $$(sel + ' dd').forEach((d, i) => { d.textContent = 
 const tp = () => new IsoTp(S.bus, S.ecm?.ecu ?? 0x0e, trace);
 
 $('#btnIdentify').onclick = () => quietly(run('identify', 'ecm', identify));
+$('#btnCodes').onclick = () => quietly(run('codes', 'ecm', async () => {
+  const c = await live.readCodes(tp());
+  const say = x => x == null ? 'no answer' : x.length ? x.join(', ') : 'none';
+  const line = `trouble codes: stored ${say(c.stored)}; pending ${say(c.pending)}`;
+  log(line);
+  toast(line);
+}));
 
 async function identify() {
   chip('#chipEcm', 'busy', 'Asking');
@@ -472,6 +482,7 @@ function fillYears() {
 }
 
 async function renderStock() {
+  if (!DEV) return;
   try { await stockReady(); }
   catch (e) { $('#skList').innerHTML = `<p class="note">The stock files did not load (${esc(e.message)}).</p>`; return; }
   const model = $('#skModel').value, year = +$('#skYear').value || 0, sys = $('#skSys').value;
@@ -511,6 +522,7 @@ $('#skSys').onchange = () => renderStock();
 $('#skQ').oninput = () => renderStock();
 $('#skVinForm').onsubmit = async e => {
   e.preventDefault();
+  if (!DEV) return;
   const vin = $('#skVin').value.trim().toUpperCase();
   if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) return toast('A VIN is 17 letters and digits (no I, O or Q).');
   $('#skVinNote').textContent = 'Asking NHTSA…';
@@ -1069,8 +1081,7 @@ async function fastFlash(t, img, step, prog) {
   step('unlock');
   await rk.unlock41(t, S.ecm.fam.level41, log);
   const car = await fast.sums(t);
-  log(car ? 'the ECM reported what each flash block holds: writing only the blocks that differ'
-    : 'the running program has the fast flasher but cannot tell what it holds: writing the whole file');
+  if (car) log('the ECM reported what each flash block holds: writing only the blocks that differ');
   const p = await fast.write(t, img.plain, null, {car, log, step, progress: (d, n) => prog(d * fast.PAGE, n * fast.PAGE)});
   if (!p) return {same: true};
   step('restart');
@@ -1150,7 +1161,11 @@ async function tuneInstalled(t) {
   const ref = await tuneRef(), at = tune.CODE[0] - rk.APP_BASE;
   await rk.unlock41(t, S.ecm.fam.level41);
   const code = await fast.raw(t, ...tune.CODE);
-  return code.every((x, i) => x === ref.plain[at + i]);
+  if (!code.every((x, i) => x === ref.plain[at + i])) return false;
+  // the rest of the program too, where the ECM can sum it; settings and checksum words differ per car
+  const car = await fast.sums(t);
+  const own = ([lo, hi]) => [tune.ADDRESS, 0x5fffa, rk.FLASH_END - 6].some(x => x >= lo && x < hi);
+  return !car || fast.BLOCKS.every((b, i) => own(b) || car[i] === fast.blockSum(ref.plain.subarray(b[0] - rk.APP_BASE, b[1] - rk.APP_BASE)));
 }
 
 /** Shows the loaded file's settings as sliders, or says what file is needed. */

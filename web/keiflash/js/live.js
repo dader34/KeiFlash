@@ -245,6 +245,22 @@ export function decodeBlocks(blocks, fields = FIELDS) {
   return v;
 }
 
+/** The trouble codes in a mode 03 or 07 reply, as text; null when it is not that mode's answer. */
+export function parseCodes(reply, mode) {
+  if (!reply || reply[0] !== 0x40 + mode) return null;
+  const out = [];
+  for (let at = reply.length % 2 ? 1 : 2; at + 1 < reply.length; at += 2) {   // a count byte follows the mode on CAN
+    const hi = reply[at], lo = reply[at + 1];
+    if (hi || lo) out.push('PCBU'[hi >> 6] + (hi >> 4 & 3) + (hi & 15).toString(16).toUpperCase() + lo.toString(16).toUpperCase().padStart(2, '0'));
+  }
+  return out;
+}
+
+/** Stored and pending trouble codes; a list is null when the ECM did not answer that request. */
+export async function readCodes(tp) {
+  return {stored: parseCodes(await ask(tp, [0x03], 600), 3), pending: parseCodes(await ask(tp, [0x07], 600), 7)};
+}
+
 /** One standard value, or null when the ECM does not answer it. */
 export async function readObd(tp, o, timeout = 120) {
   if (o.monitor) {

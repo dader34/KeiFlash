@@ -1,5 +1,5 @@
 // Holds the live-data decoding to KeiFlash's field layout: offsets past the six flag bytes, blanks left out.
-import {decodeBlocks, readBlocks, readObd, OBD, csv, FAST} from '../keiflash/js/live.js';
+import {decodeBlocks, readBlocks, readObd, parseCodes, OBD, csv, FAST} from '../keiflash/js/live.js';
 
 let fail = 0;
 const check = (what, ok, got = '') => { console.log((ok ? 'ok    ' : 'FAIL  ') + what + (ok ? '' : '  -- ' + got)); if (!ok) fail++; };
@@ -24,5 +24,7 @@ check('standard rpm 3000', await readObd(tp, OBD.find(o => o.key === 'rpm')) ===
 check('silent value is null', await readObd(tp, OBD.find(o => o.key === 'coolant_c')) === null);
 const text = csv([{key: 'rpm', dp: 0}, {key: 'afr1', dp: 2}], [[0.1, {rpm: 3000, afr1: 14.7}], [0.2, {rpm: 3010}]]);
 check('csv rows', text === 't,rpm,afr1\n0.100,3000,14.70\n0.200,3010,\n', JSON.stringify(text));
+check('codes with a count byte', parseCodes([0x43, 2, 0x01, 0x71, 0x04, 0x20], 3)?.join() === 'P0171,P0420');
+check('no codes', parseCodes([0x43, 0], 3)?.length === 0 && parseCodes([0x7f, 3, 0x11], 3) === null);
 console.log(fail ? `${fail} failed` : 'all passed');
 process.exit(fail ? 1 : 0);
