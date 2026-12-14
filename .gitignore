@@ -6,6 +6,7 @@ dist/
 
 # notes and docs stay local
 *.md
+!README.md
 
 # wrangler state
 .wrangler/
