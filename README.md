@@ -5,8 +5,7 @@
 <h1 align="center">KeiFlash</h1>
 
 <p align="center">
-  Flash, tune and log Honda and Acura Keihin ECMs in your browser.<br>
-  Nothing to install. No dealer tools.
+  Flash, tune and log Honda and Acura Keihin ECMs in your browser.
 </p>
 
 <p align="center">
