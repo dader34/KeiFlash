@@ -12,7 +12,7 @@
   <a href="https://keiflash.danner.ink"><b>Open KeiFlash</b></a>
 </p>
 
-![KeiFlash tune page](.github/screenshots/tune.png)
+![KeiFlash start screen](.github/screenshots/splash.png)
 
 > [!WARNING]
 > KeiFlash is still in development. Anything that writes to the car is at your own risk.
@@ -46,6 +46,10 @@ Read a backup of your ECM before you flash anything. Keep a battery charger on w
 
 ## Screenshots
 
+**Pops and ignition-cut shifts, adjustable live**
+
+![Tune page](.github/screenshots/tune.png)
+
 **Flash, with every check shown before a byte is written**
 
 ![Flash page](.github/screenshots/flash.png)
@@ -53,10 +57,6 @@ Read a backup of your ECM before you flash anything. Keep a battery charger on w
 **Live-data recordings, kept in the browser**
 
 ![Logs page](.github/screenshots/logs.png)
-
-**Start screen**
-
-![Start screen](.github/screenshots/splash.png)
 
 ## Development
 
