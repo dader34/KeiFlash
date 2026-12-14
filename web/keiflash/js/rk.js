@@ -9,6 +9,7 @@
  * - Never retry a wrong 27 key: the ECM wants a power cycle after NRC 35.
  */
 import {IsoTp, UdsError, hex} from './isotp.js';
+import {keysFor41} from './keys41.js';
 
 export const ECUS = [0x0e, 0x10, 0x11];
 export const FLASH_END = 0x200000;
@@ -31,11 +32,18 @@ export const FAMILIES = [
     level41: {k1: 0xae0d23ff, k2: 0x406558b3, r1: 2, r2: 0, add: 0, alg: 0x01}},
 ];
 
+/**
+ * A reported version's family: flashing only where proven on hardware (FAMILIES);
+ * reading wherever a read key was extracted and proven from Honda's own files (keys41.js).
+ */
 export function family(version) {
   if (!version) return null;
-  const v = trimV(version);
-  return FAMILIES.find(x => v.toUpperCase().startsWith(x.prefix))
-    || {prefix: v.slice(0, 9), name: 'an ECM this app does not know', flash: false};
+  const v = trimV(version), prefix = v.slice(0, 9).toUpperCase();
+  const known = FAMILIES.find(x => prefix === x.prefix), k = keysFor41(prefix);
+  if (known) return k && !known.level41 ? {...known, level41: k, readEnd: k.readEnd, bootEnd: k.bootEnd} : known;
+  if (k) return {prefix, name: `${k.models ? 'Honda ' + k.models : 'Honda ECM'} (${prefix.slice(6)})`, flash: false,
+    level41: k, readEnd: k.readEnd, bootEnd: k.bootEnd};
+  return {prefix, name: 'an ECM this app does not know', flash: false};
 }
 
 // ---------------------------------------------------------------- identify
@@ -263,9 +271,12 @@ export function parseRwd(d) {
   return {groups, start, size, firmware, checksum};
 }
 
-const OPS = '^&|+-*/', KNOWN = ['^+-', '+^+', '++^', '^^-'];
+const OPS = '^&|+-*/r';
+// [ops, key order] every stock file uses, most common first; anything else is searched
+const KNOWN = [['^+-', [2, 1, 0]], ['+^-', [0, 1, 2]], ['r^r', [2, 1, 0]], ['+^+', [0, 1, 2]], ['++^', [2, 1, 0]],
+  ['^^-', [2, 1, 0]], ['r^^', [0, 1, 2]], ['+^-', [2, 0, 1]], ['+-^', [0, 2, 1]], ['-+^', [2, 0, 1]]];
 const calc = (op, a, b) => op === '^' ? a ^ b : op === '&' ? a & b : op === '|' ? a | b : op === '+' ? a + b
-  : op === '-' ? a - b : op === '*' ? a * b : b === 0 ? null : Math.floor(a / b);
+  : op === '-' ? a - b : op === '*' ? a * b : op === 'r' ? b - a : b === 0 ? null : Math.floor(a / b);
 
 export function decoderTable(ka, kb, kc, ops) {
   const t = new Uint8Array(256);
@@ -292,19 +303,18 @@ function indexOf(hay, needle) {
 
 /** Finds the substitution table whose output contains a listed part number. */
 function descramble(fw, keys, versions) {
-  const tried = new Set(), triples = [...KNOWN];
-  for (const a of OPS) for (const b of OPS) for (const c of OPS) if (!KNOWN.includes(a + b + c)) triples.push(a + b + c);
-  const needles = versions.map(v => Uint8Array.from(v, ch => ch.charCodeAt(0)));
-  for (const [ka, kb, kc] of [[keys[2], keys[1], keys[0]], [keys[0], keys[1], keys[2]]])
-    for (const ops of triples) {
-      const t = decoderTable(ka, kb, kc, ops);
-      if (!t) continue;
-      const sig = t.join(',');
-      if (tried.has(sig)) continue;
-      tried.add(sig);
-      const plain = translate(fw, t);
-      if (needles.some(nd => indexOf(plain, nd) >= 0)) return {plain, table: t};
-    }
+  const tried = new Set(), needles = versions.map(v => Uint8Array.from(v, ch => ch.charCodeAt(0)));
+  const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], cands = [...KNOWN];
+  for (const order of perms) for (const a of OPS) for (const b of OPS) for (const c of OPS) cands.push([a + b + c, order]);
+  for (const [ops, order] of cands) {
+    const t = decoderTable(keys[order[0]], keys[order[1]], keys[order[2]], ops);
+    if (!t) continue;
+    const sig = t.join(',');
+    if (tried.has(sig)) continue;
+    tried.add(sig);
+    const plain = translate(fw, t);
+    if (needles.some(nd => indexOf(plain, nd) >= 0)) return {plain, table: t, ops, order};
+  }
   return null;
 }
 
@@ -314,7 +324,8 @@ const RK2_FW_KEYS = [0xec, 0x2d, 0xaa], RK2_SEC = [0x1234, 0xaa55, 0x1111];
 const RNA_FW_KEYS = [0x41, 0x36, 0x36], RNA_SEC = [0x0090, 0x8304, 0x3584];
 export const RNA_START = 0x8000, RNA_SIZE = 0xf8000;
 const byteSum = b => { let t = 0; for (let i = 0; i < b.length; i++) t += b[i]; return t & 0xff; };
-const isRna = img => img.start === RNA_START && img.size === RNA_SIZE && img.versions.every(v => v.toUpperCase().startsWith('37805-RNA'));
+const isRna = img => img.start === RNA_START && img.size === RNA_SIZE;            // the whole 0x8000+0xF8000 layout: bytes sum to zero
+const isRk = img => img.start === APP_BASE && img.size === APP_SIZE && (img.kind === 'bin' || img.ops === '^^-');
 
 /** A bare Civic 1.8 image (0x8000 up); its bytes must already sum to zero. */
 function rnaBin(img, plain) {
@@ -352,7 +363,11 @@ export async function loadImage(name, buf) {
     const found = descramble(rwd.firmware, img.fwKeys, img.versions);
     if (!found) throw new Error('no scramble table decodes this file');
     img.plain = found.plain; img.decode = found.table; img.encode = invert(found.table);
+    img.ops = found.ops;
     img.payload = rwd.firmware;
+    let sum = 0;                                            // Honda's own file check: the bytes before the last four, summed
+    for (let i = 0; i < d.length - 4; i++) sum = (sum + d[i]) >>> 0;
+    img.fileSumOk = sum === (d[d.length - 4] | d[d.length - 3] << 8 | d[d.length - 2] << 16 | d[d.length - 1] << 24) >>> 0;
   } else if (d.length === RNA_SIZE || d.length === RNA_START + RNA_SIZE) {
     if (d.length > RNA_SIZE) img.notes.push('full dump: the boot block (below 0x8000) is never written');
     rnaBin(img, d.length > RNA_SIZE ? d.slice(RNA_START) : d);
@@ -386,6 +401,15 @@ export async function loadImage(name, buf) {
   return img;
 }
 
+/** Replaces a TL bin image's contents: balances the checksum words and rebuilds what the flash sends. */
+export async function setPlain(img, plain) {
+  img.plain = fixBoth(plain).image;
+  img.payload = translate(img.plain, img.encode);
+  img.problems = problems(img);
+  img.sha = await sha256(img.plain);
+  return img;
+}
+
 /** Everything that must hold before a byte goes out. Empty means flashable. */
 export function problems(img) {
   const bad = [];
@@ -397,8 +421,13 @@ export function problems(img) {
     if (!trip) bad.push('the scramble does not round-trip');
     return bad;
   }
-  if (img.start !== APP_BASE || img.size !== APP_SIZE)
-    bad.push(`the file writes 0x${hex(img.start)}+0x${hex(img.size)}; the app region is 0x${hex(APP_BASE)}+0x${hex(APP_SIZE)}`);
+  if (!isRk(img)) {
+    // a layout whose image checksum this app does not check: only Honda's unmodified file is accepted
+    if (img.plain.length !== img.size) bad.push('the image length does not match its header');
+    if (img.kind !== 'rwd' || !img.fileSumOk) bad.push(`the image checksum for 0x${hex(img.start)}+0x${hex(img.size)} is not known here, and the file's own sum does not match`);
+    if (!trip) bad.push('the scramble does not round-trip');
+    return bad;
+  }
   if (img.plain.length !== img.size) bad.push('the image length does not match its header');
   else if (!checksumOk(img.plain)) {
     const s = sums(img.plain);
@@ -485,15 +514,24 @@ export async function flash(tp, img, {recovery = false, log, step, progress, sto
 
     step?.('write');
     const t1 = performance.now();
-    let count = 0;
+    let count = 0, n = 0;
     for (let pos = 0; pos < img.payload.length; pos += chunk) {
       count = (count + 1) & 0xff;
+      n++;
       const take = Math.min(chunk, img.payload.length - pos);
       const block = new Uint8Array(2 + take);
       block[0] = 0x36; block[1] = count;
       block.set(img.payload.subarray(pos, pos + take), 2);
-      const ack = await tp.must(block, 'block ' + count, {timeout: 5000});
-      if (ack[1] !== count) throw new UdsError(`block ${count} acknowledged as ${ack[1]}`);
+      // A block the ECM did not answer is sent again with the same number: the
+      // boot block re-acknowledges a repeated number without writing it twice
+      // (A960 boot block 0x1E8B8), and writes it if the first copy never arrived whole.
+      let ack = null;
+      for (let attempt = 1; attempt <= 3 && !ack; attempt++) {
+        ack = await tp.request(block, {timeout: 5000});
+        if (!ack && attempt < 3) log?.(`block ${n} (number ${count}): no reply, sending it again`);
+      }
+      if (!ack) throw new UdsError(`no reply to block ${n} (number ${count}) after 3 tries`);
+      if (ack[1] !== count) throw new UdsError(`block ${n} (number ${count}) acknowledged as ${ack[1]}`);
       progress?.(pos + take, img.payload.length);
     }
     log?.(`transferred ${img.payload.length.toLocaleString()} bytes in ${((performance.now() - t1) / 1000).toFixed(1)} s`);
@@ -511,6 +549,11 @@ export async function flash(tp, img, {recovery = false, log, step, progress, sto
   }
 
   step?.('restart');
+  return {restarting: await restart(tp, log)};
+}
+
+/** Asks the boot block to restart into the program; false when it did not take the request. */
+export async function restart(tp, log) {
   let restarting = false;
   try {
     await tp.send([0x11, 0x01]);
@@ -523,7 +566,7 @@ export async function flash(tp, img, {recovery = false, log, step, progress, sto
     }
   } catch (e) { /* restart is optional */ }
   log?.(restarting ? 'ECM restarting' : 'the ECM did not take the restart request: cycle its power now');
-  return {restarting};
+  return restarting;
 }
 
 /** After a write: the version, once a second up to 60 times, must be the file's. */

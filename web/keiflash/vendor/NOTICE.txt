@@ -1,0 +1,2 @@
+xzwasm.min.js: xzwasm 0.1.2 by Steven Sanderson, MIT licence
+https://github.com/SteveSanderson/xzwasm

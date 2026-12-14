@@ -107,7 +107,8 @@ export class IsoTp {
       const buf = new Uint8Array(Math.max(total, 6));
       buf.set(d.subarray(2, 8));
       let have = 6, seq = 1;
-      await this.bus.send(this.tx, this.frame([0x30, 0x00, 0x00]));
+      // rxGap: milliseconds the ECM is asked to leave between the frames of a long reply
+      await this.bus.send(this.tx, this.frame([0x30, 0x00, Math.min(127, this.rxGap || 0)]));
       while (have < total) {
         const c = await this.bus.recv(this.match, 1000);
         if (!c) throw new UdsError(`the reply stopped after ${have} of ${total} bytes`);

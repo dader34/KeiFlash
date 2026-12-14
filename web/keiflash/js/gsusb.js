@@ -6,7 +6,12 @@
 export const DEVICES = [{vendorId: 0x1d50, productId: 0x606f}, {vendorId: 0x1209, productId: 0x2323}];
 const REQ = {HOST_FORMAT: 0, BITTIMING: 1, MODE: 2, BT_CONST: 4};
 const EFF = 0x80000000, ERR = 0x20000000, RX_ECHO = 0xffffffff;
-const IN_FLIGHT = 4;            // receive transfers kept queued, so replies are picked up without a gap
+const IN_FLIGHT = 16;           // receive transfers kept queued, so replies are picked up without a gap
+// Frames handed to the adapter before it confirms one as sent. Without this a
+// 2 kB transfer-data block (293 frames) overflows the adapter's queue, frames
+// are dropped silently and the ECM never answers.
+const TX_WINDOW = 10;
+const TX_RELEASE_MS = 1000;     // a frame never confirmed frees its place after this
 
 const u32 = (...v) => {
   const b = new Uint8Array(4 * v.length), dv = new DataView(b.buffer);
@@ -37,6 +42,8 @@ export class GsUsb {
     this.queue = [];
     this.echo = 0;
     this.echoWait = new Map();
+    this.txBusy = 0;
+    this.txWaiters = [];
     this.errors = 0;
     this.onFrame = null;        // (dir, id, data) for the activity lights
   }
@@ -132,23 +139,38 @@ export class GsUsb {
    * acknowledged it within 250 ms.
    */
   async send(id, data, {ext = true, confirm = false} = {}) {
-    const e = this.echo = (this.echo + 1) & 0x3f;
+    // a freed place goes straight to the oldest waiting frame, so frames leave in the order sent
+    if (this.txBusy >= TX_WINDOW) await new Promise(r => this.txWaiters.push(r));
+    else this.txBusy++;
+    let freed = false;
+    const free = () => {
+      if (freed) return;
+      freed = true;
+      const next = this.txWaiters.shift();
+      if (next) next(); else this.txBusy--;
+    };
+    // echo ids never repeat within a session, so a lost echo cannot be mistaken for a later frame's
+    const e = this.echo = (this.echo + 1) % 0x7fffffff;
     const b = new Uint8Array(20), dv = new DataView(b.buffer);
     dv.setUint32(0, e, true);
     dv.setUint32(4, (id | (ext ? EFF : 0)) >>> 0, true);
     b[8] = data.length;
     b.set(data, 12);
     let acked = null;
+    const unwait = () => this.echoWait.delete(e);
     if (confirm) acked = new Promise(res => {
-      this.echoWait.set(e, res);
-      setTimeout(() => { if (this.echoWait.delete(e)) res(false); }, 250);
+      this.echoWait.set(e, ok => { free(); res(ok); });
+      setTimeout(() => { if (unwait()) { free(); res(false); } }, 250);
     });
-    else this.echoWait.delete(e);
+    else {
+      this.echoWait.set(e, free);
+      setTimeout(() => { if (unwait()) free(); }, TX_RELEASE_MS);
+    }
     const out = this.dev.transferOut(this.epOut, b);
     this.onFrame?.('tx', id, data);
     if (!confirm) return out.then(() => true);
     const stuck = new Promise(res => setTimeout(() => res('stuck'), 1000));
-    if (await Promise.race([out, stuck]) === 'stuck') { this.echoWait.delete(e); return false; }
+    if (await Promise.race([out, stuck]) === 'stuck') { if (unwait()) free(); return false; }
     return acked;
   }
 
