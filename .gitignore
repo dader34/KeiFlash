@@ -9,3 +9,7 @@ dist/
 
 # wrangler state
 .wrangler/
+
+# Honda program images stay local
+*.bin
+*.bin.gz

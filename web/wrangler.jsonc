@@ -1,8 +1,11 @@
-// Serves the web app (keiflash/) as static files at keiflash.danner.ink.
-// Deploy: npx wrangler deploy   (from this folder)
+// Serves the web app (keiflash/) at keiflash.danner.ink; /tune/ files come from the KV store.
+// Deploy: npx wrangler deploy   (from this folder). Upload a new tune:
+//   npx wrangler kv key put --remote --binding TUNE rk2-a960-adjustable.bin.gz --path <file>
 {
   "name": "keiflash",
   "compatibility_date": "2026-11-01",
-  "assets": { "directory": "./keiflash" },
+  "main": "worker.js",
+  "assets": { "directory": "./keiflash", "binding": "ASSETS", "run_worker_first": ["/tune/*"] },
+  "kv_namespaces": [{ "binding": "TUNE", "id": "72e6690ab258403a852972eb22fda692" }],
   "routes": [{ "pattern": "keiflash.danner.ink", "custom_domain": true }]
 }
