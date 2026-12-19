@@ -28,7 +28,7 @@ const RK2_41 = {k1: 0x693cf077, k2: 0x68b758f9, r1: 3, r2: 3, add: 0, alg: 0x0d}
 export const FAMILIES = [
   {prefix: '37805-RK2', name: 'Acura TL 3.7 (RK2)', flash: true, level41: RK2_41, readEnd: 0x200000, bootEnd: 0x20000, split: 0x60000},
   {prefix: '37805-RK1', name: 'Acura TL 3.5 (RK1)', flash: false},
-  {prefix: '37805-RNA', name: 'Honda Civic 1.8 (RNA)', flash: true, readEnd: 0x100000, bootEnd: 0x8000,
+  {prefix: '37805-RNA', name: 'Honda Civic 1.8 (RNA)', flash: true, writeEnable: true, readEnd: 0x100000, bootEnd: 0x8000,
     level41: {k1: 0xae0d23ff, k2: 0x406558b3, r1: 2, r2: 0, add: 0, alg: 0x01}},
 ];
 

@@ -4,7 +4,8 @@
  */
 
 export const DEVICES = [{vendorId: 0x1d50, productId: 0x606f}, {vendorId: 0x1209, productId: 0x2323}];
-const REQ = {HOST_FORMAT: 0, BITTIMING: 1, MODE: 2, BT_CONST: 4};
+const REQ = {HOST_FORMAT: 0, BITTIMING: 1, MODE: 2, BT_CONST: 4, PIN12: 0x80};
+const PIN12_REPEAT_MS = 3000;   // the adapter drops pin 12 by itself 10 s after the last request
 const EFF = 0x80000000, ERR = 0x20000000, RX_ECHO = 0xffffffff;
 const IN_FLIGHT = 16;           // receive transfers kept queued, so replies are picked up without a gap
 // Frames handed to the adapter before it confirms one as sent. Without this a
@@ -72,6 +73,9 @@ export class GsUsb {
     this.bt = {fclk: v(4), tseg1Min: v(8), tseg1Max: v(12), tseg2Min: v(16), tseg2Max: v(20),
       sjwMax: v(24), brpMin: v(28), brpMax: v(32), brpInc: v(36)};
     await this.setBitrate(bitrate);
+    this.canWriteEnable = await this.dev.controlTransferIn(
+      {requestType: 'vendor', recipient: 'interface', request: REQ.PIN12, value: 0, index: 0}, 1)
+      .then(r => r.status === 'ok' && r.data.byteLength === 1, () => false);
     this.running = true;
     this.reader();
     await new Promise(r => setTimeout(r, 200));     // drop whatever an earlier session left queued
@@ -187,7 +191,17 @@ export class GsUsb {
 
   drop(match) { this.queue = this.queue.filter(f => !match(f)); }
 
+  /** Holds 5 V on OBD pin 12 (Honda write enable) until called with false. Only on adapters that can switch it. */
+  async writeEnable(on) {
+    clearInterval(this.pin12Timer);
+    this.pin12Timer = null;
+    if (!this.canWriteEnable) return;
+    await this.ctrlOut(REQ.PIN12, on ? 1 : 0);
+    if (on) this.pin12Timer = setInterval(() => this.ctrlOut(REQ.PIN12, 1).catch(() => {}), PIN12_REPEAT_MS);
+  }
+
   async close() {
+    try { await this.writeEnable(false); } catch (e) { /* unplugged */ }
     this.running = false;
     try { await this.ctrlOut(REQ.MODE, 0, u32(0, 0)); } catch (e) { /* unplugged */ }
     try { await this.dev.releaseInterface(0); } catch (e) { /* unplugged */ }

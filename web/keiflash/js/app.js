@@ -1011,7 +1011,10 @@ function startFlash() {
     let current = 'check';
     const t = new IsoTp(S.bus, S.ecm.ecu, trace);
     const prog = meter('f');
+    const wen = !!rk.family(img.installs)?.writeEnable;
     try {
+      if (wen && S.bus.canWriteEnable) { await S.bus.writeEnable(true); log('5 V on OBD pin 12 (write enable)'); }
+      else if (wen) log('this ECM only accepts a flash with 5 V on OBD pin 12; this adapter cannot switch it', 'er');
       const step = s => {
         current = s; stage(s);
         if (s === 'write') {
@@ -1055,6 +1058,8 @@ function startFlash() {
       stage(current, true);
       result('#flashResult', false, 'Flash stopped', esc(e.message) + (e.recover ? `<br><br><b>${esc(e.recover)}</b>` : ''));
       throw e;
+    } finally {
+      if (wen) await S.bus.writeEnable(false).catch(() => {});
     }
   }));
 }
